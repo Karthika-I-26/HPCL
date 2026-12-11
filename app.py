@@ -1,0 +1,74 @@
+import os
+from flask import Flask, jsonify, request
+
+from config import Config
+from models import Admin, db, login_manager
+from routes.applications import applications_bp
+from routes.auth import auth_bp
+from routes.dashboard import dashboard_bp
+from routes.helpers import get_csrf_token, seed_initial_data, validate_csrf
+from routes.students import students_bp
+
+
+def create_app(config_object=Config, init_db: bool = True) -> Flask:
+    """Application factory for the Student Scholarship Management System."""
+    app = Flask(__name__)
+    app.config.from_object(config_object)
+
+    os.makedirs(app.config["PHOTO_UPLOAD_FOLDER"], exist_ok=True)
+    os.makedirs(app.config["DOCUMENT_UPLOAD_FOLDER"], exist_ok=True)
+
+    db.init_app(app)
+    login_manager.init_app(app)
+
+    @login_manager.user_loader
+    def load_user(admin_id: str):
+        try:
+            return db.session.get(Admin, int(admin_id))
+        except (TypeError, ValueError):
+            return None
+
+    @login_manager.unauthorized_handler
+    def unauthorized():
+        if request.path.startswith("/api/"):
+            return jsonify({"error": "Authentication required."}), 401
+        from flask import flash, redirect, url_for
+
+        flash(login_manager.login_message, login_manager.login_message_category)
+        return redirect(url_for("auth.login", next=request.url))
+
+    @app.context_processor
+    def inject_globals():
+        return {"csrf_token": get_csrf_token}
+
+    @app.before_request
+    def check_csrf():
+        validate_csrf()
+
+    @app.errorhandler(403)
+    def forbidden(err):
+        if request.path.startswith("/api/"):
+            return jsonify({"error": str(err.description or "Forbidden.")}), 403
+        return str(err), 403
+
+    @app.errorhandler(413)
+    def file_too_large(err):
+        if request.path.startswith("/api/"):
+            return jsonify({"error": "Uploaded file exceeds the 10 MB size limit."}), 413
+        return "Uploaded file is too large (max 10 MB).", 413
+
+    app.register_blueprint(auth_bp)
+    app.register_blueprint(dashboard_bp)
+    app.register_blueprint(students_bp)
+    app.register_blueprint(applications_bp)
+
+    if init_db:
+        with app.app_context():
+            db.create_all()
+            seed_initial_data(app)
+
+    return app
+
+if __name__ == "__main__":
+    application = create_app()
+    application.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)), debug=True)

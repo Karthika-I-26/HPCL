@@ -1,0 +1,290 @@
+{% extends "base.html" %}
+
+{% block title %}{{ student.student_name }} - Student Details{% endblock %}
+
+{% block content %}
+<div class="ssms-page-header d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+  <div>
+    <h1 class="ssms-page-title">
+      <i class="bi bi-person-badge-fill me-2 text-primary"></i>{{ student.student_name }}
+    </h1>
+    <p class="text-muted small mb-0">{{ student.college_name }} &bull; {{ student.course or student.degree or student.department }} ({{ student.current_year }})</p>
+  </div>
+  <div class="d-flex gap-2">
+    <a href="{{ url_for('dashboard.index') }}" class="btn btn-outline-primary btn-sm">
+      <i class="bi bi-arrow-left me-1"></i> Back to Dashboard
+    </a>
+    <a href="{{ url_for('students.list_students_page') }}" class="btn btn-outline-secondary btn-sm">
+      <i class="bi bi-award-fill me-1"></i> Schemes
+    </a>
+  </div>
+</div>
+
+<!-- Personal & Academic Summary -->
+<div class="row g-3 mb-3">
+  <!-- A. Personal Information -->
+  <div class="col-lg-6">
+    <div class="detail-section-card">
+      <div class="detail-section-title">
+        <span><i class="bi bi-person-lines-fill me-1"></i> A. Personal Information</span>
+      </div>
+      <div class="detail-section-body d-flex flex-column flex-sm-row gap-3">
+        <div class="text-center flex-shrink-0">
+          {% if student.photo_path %}
+            <img src="{{ url_for('students.serve_student_photo', filename=student.photo_path.replace('photos/', '')) }}" alt="{{ student.student_name }}" class="student-photo-box" onerror="this.src='{{ url_for('static', filename='images/default-avatar.svg') }}'">
+          {% else %}
+            <img src="{{ url_for('static', filename='images/default-avatar.svg') }}" alt="{{ student.student_name }}" class="student-photo-box">
+          {% endif %}
+        </div>
+        <div class="flex-grow-1">
+          <div class="detail-kv"><span class="detail-key">Full Name</span><span class="detail-val">{{ student.student_name }}</span></div>
+          <div class="detail-kv"><span class="detail-key">Location</span><span class="detail-val">{{ student.location or '-' }}</span></div>
+          <div class="detail-kv"><span class="detail-key">Date of Birth</span><span class="detail-val">{{ student.date_of_birth or '-' }}</span></div>
+          <div class="detail-kv"><span class="detail-key">Gender</span><span class="detail-val">{{ student.gender or '-' }}</span></div>
+          <div class="detail-kv"><span class="detail-key">Mobile number</span><span class="detail-val">{{ student.mobile_number }}</span></div>
+          <div class="detail-kv"><span class="detail-key">Account No.</span><span class="detail-val">{{ student.account_no or 'Not Provided' }}</span></div>
+          <div class="detail-kv"><span class="detail-key">Bank Name</span><span class="detail-val">{{ student.bank_name or '-' }}</span></div>
+          <div class="detail-kv"><span class="detail-key">Bank Location/ Branch</span><span class="detail-val">{{ student.bank_branch or '-' }}</span></div>
+          <div class="detail-kv"><span class="detail-key">IFSCCode</span><span class="detail-val">{{ student.ifsc_code or '-' }}</span></div>
+          <div class="detail-kv"><span class="detail-key">Community</span><span class="detail-val">{{ student.community or '-' }} (Cert: {{ student.community_certificate_attached or 'No' }})</span></div>
+          <div class="detail-kv"><span class="detail-key">Income</span><span class="detail-val">{{ student.income or '-' }} (Cert: {{ student.income_certificate_attached or 'No' }})</span></div>
+          <div class="detail-kv"><span class="detail-key">Email Address</span><span class="detail-val">{{ student.email or '-' }}</span></div>
+          <div class="detail-kv"><span class="detail-key">Residential Address</span><span class="detail-val">{{ student.address or '-' }}</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- B. Academic Information -->
+  <div class="col-lg-6">
+    <div class="detail-section-card">
+      <div class="detail-section-title">
+        <span><i class="bi bi-book-half me-1"></i> B. Academic Information</span>
+      </div>
+      <div class="detail-section-body">
+        <div class="detail-kv"><span class="detail-key">College</span><span class="detail-val fw-bold text-primary">{{ student.college_name }}</span></div>
+        <div class="detail-kv"><span class="detail-key">Course</span><span class="detail-val">{{ student.course or student.degree or '-' }}</span></div>
+        <div class="detail-kv"><span class="detail-key">Department</span><span class="detail-val">{{ student.department or '-' }}</span></div>
+        <div class="detail-kv"><span class="detail-key">Year</span><span class="detail-val">{{ student.current_year }}</span></div>
+        <div class="detail-kv">
+          <span class="detail-key">Percentage / Grade (CGPA)</span>
+          <span class="detail-val fw-bold">{{ focused_application.percentage_grade or focused_application.cgpa if focused_application else 'N/A' }}</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Applications & Documents -->
+{% if applications %}
+  {% for app in applications %}
+  <div class="ssms-panel mb-3 {% if focused_application and app.application_id == focused_application.application_id %}border-primary{% endif %}">
+    <div class="ssms-panel-header">
+      <div>
+        <i class="bi bi-award-fill me-1"></i>
+        <strong>{{ app.scholarship.scholarship_name }}</strong> ({{ app.academic_year }})
+      </div>
+      <div class="d-flex align-items-center gap-2">
+        {% if app.application_status == 'Approved' %}
+          <span class="status-badge status-approved"><i class="bi bi-check-circle-fill"></i> Approved</span>
+        {% elif app.application_status == 'Rejected' %}
+          <span class="status-badge status-rejected"><i class="bi bi-x-circle-fill"></i> Rejected</span>
+        {% else %}
+          <span class="status-badge status-pending"><i class="bi bi-clock-fill"></i> Pending</span>
+        {% endif %}
+      </div>
+    </div>
+    <div class="ssms-panel-body">
+      <div class="row g-3">
+        <!-- C. Scholarship Information -->
+        <div class="col-lg-6">
+          <div class="detail-section-card">
+            <div class="detail-section-title accent-red">
+              <span><i class="bi bi-award me-1"></i> C. Scholarship Information</span>
+            </div>
+            <div class="detail-section-body">
+              <div class="detail-kv"><span class="detail-key">Scholarship Name</span><span class="detail-val fw-semibold">{{ app.scholarship.scholarship_name }}</span></div>
+              <div class="detail-kv"><span class="detail-key">Sr.No.</span><span class="detail-val fw-bold">{{ app.sr_no or loop.index }}</span></div>
+              <div class="detail-kv"><span class="detail-key">Application Date</span><span class="detail-val">{{ app.application_date }}</span></div>
+              <div class="detail-kv"><span class="detail-key">Scholarship Category</span><span class="detail-val">{{ app.scholarship.scholarship_category }}</span></div>
+              <div class="detail-kv">
+                <span class="detail-key">Scholarship Amount</span>
+                <span class="detail-val">
+                  {% if app.scholarship_amount is not none %}
+                    &#8377;{{ "{:,.2f}".format(app.scholarship_amount) }}
+                  {% else %}
+                    Not Applicable
+                  {% endif %}
+                </span>
+              </div>
+              <div class="detail-kv"><span class="detail-key">CGPA / Percentage</span><span class="detail-val">{{ app.cgpa }}</span></div>
+              <div class="detail-kv"><span class="detail-key">Application Status</span><span class="detail-val" id="statusDisplay-{{ app.application_id }}">{{ app.application_status }}</span></div>
+              <div class="detail-kv"><span class="detail-key">Admin Remarks</span><span class="detail-val" id="remarksDisplay-{{ app.application_id }}">{{ app.admin_remarks or 'No remarks recorded.' }}</span></div>
+
+              <!-- Quick Status & Remarks Update Form -->
+              <form class="mt-3 pt-2 border-top quick-detail-status-form" data-app-id="{{ app.application_id }}">
+                <div class="row g-2 align-items-end">
+                  <div class="col-sm-4">
+                    <label class="form-label-compact">Update Status</label>
+                    <select class="form-select form-select-sm status-input">
+                      <option value="Pending" {% if app.application_status == 'Pending' %}selected{% endif %}>Pending</option>
+                      <option value="Approved" {% if app.application_status == 'Approved' %}selected{% endif %}>Approved</option>
+                      <option value="Rejected" {% if app.application_status == 'Rejected' %}selected{% endif %}>Rejected</option>
+                    </select>
+                  </div>
+                  <div class="col-sm-5">
+                    <label class="form-label-compact">Remarks</label>
+                    <input type="text" class="form-control form-control-sm remarks-input" value="{{ app.admin_remarks or '' }}" placeholder="Add remarks...">
+                  </div>
+                  <div class="col-sm-3">
+                    <button type="submit" class="btn btn-ssms-blue btn-sm w-100">Save</button>
+                  </div>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+
+        <!-- D. Document Information -->
+        <div class="col-lg-6">
+          <div class="detail-section-card">
+            <div class="detail-section-title accent-red">
+              <span><i class="bi bi-folder2-open me-1"></i> D. Document Information</span>
+            </div>
+            <div class="detail-section-body">
+              <div class="mb-3" id="docList-{{ app.application_id }}">
+                {% if app.documents %}
+                  {% for doc in app.documents %}
+                    <div class="doc-item-row" id="docRow-{{ doc.document_id }}">
+                      <div class="small fw-semibold text-dark">
+                        <i class="bi bi-file-earmark-check-fill text-success me-1"></i> {{ doc.document_name }}
+                        <span class="text-muted fw-normal">({{ doc.upload_date.strftime('%Y-%m-%d') if doc.upload_date else '' }})</span>
+                      </div>
+                      <div class="d-flex gap-1">
+                        <a href="{{ url_for('applications.view_document', document_id=doc.document_id) }}" target="_blank" class="btn btn-outline-primary btn-sm py-0 px-2">
+                          <i class="bi bi-eye"></i> View
+                        </a>
+                        <a href="{{ url_for('applications.download_document', document_id=doc.document_id) }}" class="btn btn-outline-success btn-sm py-0 px-2">
+                          <i class="bi bi-download"></i> Download
+                        </a>
+                        <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2 btn-delete-doc" data-doc-id="{{ doc.document_id }}">
+                          <i class="bi bi-trash"></i>
+                        </button>
+                      </div>
+                    </div>
+                  {% endfor %}
+                {% else %}
+                  <p class="text-muted small mb-2">No supporting documents uploaded yet.</p>
+                {% endif %}
+              </div>
+
+              <form class="border-top pt-2 upload-doc-inline-form" data-app-id="{{ app.application_id }}" enctype="multipart/form-data">
+                <div class="row g-2 align-items-end">
+                  <div class="col-sm-4">
+                    <label class="form-label-compact">Document Type</label>
+                    <select class="form-select form-select-sm" name="document_name" required>
+                      <option value="Aadhaar Document">Aadhaar Document</option>
+                      <option value="Income Certificate">Income Certificate</option>
+                      <option value="Community Certificate">Community Certificate</option>
+                      <option value="Bonafide Certificate">Bonafide Certificate</option>
+                      <option value="Marksheet">Marksheet</option>
+                      <option value="Other Supporting Document">Other Supporting Document</option>
+                    </select>
+                  </div>
+                  <div class="col-sm-5">
+                    <label class="form-label-compact">File (PDF/JPG/PNG)</label>
+                    <input type="file" class="form-control form-control-sm" name="document_file" accept=".pdf,.png,.jpg,.jpeg" required>
+                  </div>
+                  <div class="col-sm-3">
+                    <button type="submit" class="btn btn-ssms-blue btn-sm w-100"><i class="bi bi-upload me-1"></i> Upload</button>
+                  </div>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+{% else %}
+  <div class="alert alert-info">
+    <i class="bi bi-info-circle me-1"></i> This student has no scholarship applications submitted yet.
+    <a href="{{ url_for('dashboard.index') }}" class="alert-link">Go to Dashboard</a> to create one.
+  </div>
+{% endif %}
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+(function () {
+  const { showToast, apiFetch } = window.SSMS;
+
+  document.querySelectorAll(".quick-detail-status-form").forEach((form) => {
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const appId = form.getAttribute("data-app-id");
+      const status = form.querySelector(".status-input").value;
+      const remarks = form.querySelector(".remarks-input").value.trim();
+      let manualRejectConfirmed = false;
+
+      if (status === "Rejected") {
+        if (!confirm("Manual permission required: confirm rejecting this application?")) {
+          return;
+        }
+        manualRejectConfirmed = true;
+      }
+
+      try {
+        const data = await apiFetch(`/api/applications/${appId}/status`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            application_status: status,
+            admin_remarks: remarks,
+            manual_reject_confirmed: manualRejectConfirmed,
+          }),
+        });
+        showToast(data.message, "success");
+        setTimeout(() => window.location.reload(), 600);
+      } catch (err) {
+        showToast(err.message, "danger");
+      }
+    });
+  });
+
+  document.querySelectorAll(".upload-doc-inline-form").forEach((form) => {
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const appId = form.getAttribute("data-app-id");
+      const formData = new FormData(form);
+      try {
+        const data = await apiFetch(`/api/applications/${appId}/documents`, {
+          method: "POST",
+          body: formData,
+        });
+        showToast(data.message, "success");
+        setTimeout(() => window.location.reload(), 600);
+      } catch (err) {
+        showToast(err.message, "danger");
+      }
+    });
+  });
+
+  document.addEventListener("click", async (e) => {
+    const btn = e.target.closest(".btn-delete-doc");
+    if (!btn) return;
+    const docId = btn.getAttribute("data-doc-id");
+    if (!confirm("Remove this document permanently?")) return;
+    try {
+      const data = await apiFetch(`/api/documents/${docId}`, { method: "DELETE" });
+      showToast(data.message, "success");
+      const row = document.getElementById(`docRow-${docId}`);
+      if (row) row.remove();
+    } catch (err) {
+      showToast(err.message, "danger");
+    }
+  });
+})();
+</script>
+{% endblock %}

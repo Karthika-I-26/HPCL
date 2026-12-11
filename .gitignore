@@ -1,0 +1,20 @@
+# Environment secrets & local config
+.env
+
+# Python virtual environment & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+
+# Uploaded runtime files & sample generated documents
+uploads/documents/*
+uploads/photos/*
+!uploads/documents/.gitkeep
+!uploads/photos/.gitkeep
+
+# Local SQLite test databases
+*.db
+*.sqlite3

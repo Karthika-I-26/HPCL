@@ -1,0 +1,255 @@
+import os
+from flask import Blueprint, current_app, jsonify, render_template, request, send_file
+from flask_login import login_required
+from sqlalchemy import or_
+
+from models import Application, Scholarship, Student, db
+from routes.helpers import (
+    delete_upload_file,
+    safe_resolve_upload,
+    save_uploaded_file,
+    validate_student_data,
+)
+
+students_bp = Blueprint("students", __name__)
+
+
+@students_bp.route("/students")
+@login_required
+def list_students_page():
+    students = Student.query.order_by(Student.student_name.asc()).all()
+    scholarships = Scholarship.query.order_by(Scholarship.scholarship_name.asc()).all()
+    departments = [
+        row[0]
+        for row in db.session.query(Student.department)
+        .distinct()
+        .order_by(Student.department.asc())
+        .all()
+        if row[0]
+    ]
+    return render_template(
+        "students.html",
+        students=students,
+        scholarships=scholarships,
+        departments=departments,
+    )
+
+
+@students_bp.route("/students/<int:student_id>")
+@login_required
+def student_detail_page(student_id: int):
+    student = db.get_or_404(Student, student_id)
+    applications = (
+        Application.query.filter_by(student_id=student.student_id)
+        .order_by(Application.application_date.desc())
+        .all()
+    )
+    scholarships = Scholarship.query.order_by(Scholarship.scholarship_name.asc()).all()
+    return render_template(
+        "student_details.html",
+        student=student,
+        applications=applications,
+        focused_application=applications[0] if applications else None,
+        scholarships=scholarships,
+    )
+
+
+@students_bp.route("/uploads/photos/<path:filename>")
+@login_required
+def serve_student_photo(filename: str):
+    abs_path = safe_resolve_upload(f"photos/{filename}")
+    if not abs_path or not os.path.isfile(abs_path):
+        return jsonify({"error": "Photo not found."}), 404
+    return send_file(abs_path, as_attachment=False)
+
+
+@students_bp.route("/api/students", methods=["GET"])
+@login_required
+def api_list_students():
+    search = (request.args.get("search") or "").strip()
+    account_no = (request.args.get("account_no") or "").strip()
+    mobile_number = (request.args.get("mobile_number") or "").strip()
+    department = (request.args.get("department") or "").strip()
+
+    query = Student.query
+    if search:
+        pattern = f"%{search}%"
+        query = query.filter(
+            or_(
+                Student.student_name.ilike(pattern),
+                Student.location.ilike(pattern),
+                Student.course.ilike(pattern),
+                Student.account_no.ilike(pattern),
+                Student.mobile_number.ilike(pattern),
+                Student.ifsc_code.ilike(pattern),
+                Student.bank_name.ilike(pattern),
+                Student.email.ilike(pattern),
+                Student.college_name.ilike(pattern),
+            )
+        )
+    if account_no:
+        query = query.filter(Student.account_no.ilike(f"%{account_no}%"))
+    if mobile_number:
+        query = query.filter(Student.mobile_number.ilike(f"%{mobile_number}%"))
+    if department:
+        query = query.filter(Student.department == department)
+
+    students = query.order_by(Student.student_name.asc()).all()
+    return jsonify({"students": [s.to_dict() for s in students]})
+
+
+@students_bp.route("/api/students/<int:student_id>", methods=["GET"])
+@login_required
+def api_get_student(student_id: int):
+    student = db.get_or_404(Student, student_id)
+    data = student.to_dict()
+    data["applications"] = [app.to_dict() for app in student.applications]
+    return jsonify({"student": data})
+
+
+@students_bp.route("/api/students", methods=["POST"])
+@login_required
+def api_create_student():
+    payload = request.form.to_dict() if request.form else (request.get_json(silent=True) or {})
+    cleaned, errors = validate_student_data(payload)
+    if errors:
+        return jsonify({"error": " ".join(errors), "errors": errors}), 400
+
+    if cleaned["register_number"]:
+        existing = Student.query.filter_by(register_number=cleaned["register_number"]).first()
+        if existing:
+            return (
+                jsonify(
+                    {
+                        "error": f"A student with register number '{cleaned['register_number']}' already exists."
+                    }
+                ),
+                409,
+            )
+
+    photo_path = None
+    if "photo" in request.files and request.files["photo"].filename:
+        photo_path, photo_err = save_uploaded_file(
+            request.files["photo"],
+            "photos",
+            "student",
+            current_app.config["ALLOWED_PHOTO_EXTENSIONS"],
+        )
+        if photo_err:
+            return jsonify({"error": photo_err}), 400
+
+    student = Student(**cleaned, photo_path=photo_path)
+    db.session.add(student)
+    db.session.commit()
+
+    return (
+        jsonify(
+            {
+                "message": "Student created successfully.",
+                "student": student.to_dict(),
+            }
+        ),
+        201,
+    )
+
+
+@students_bp.route("/api/students/<int:student_id>", methods=["PUT"])
+@login_required
+def api_update_student(student_id: int):
+    student = db.get_or_404(Student, student_id)
+    payload = request.form.to_dict() if request.form else (request.get_json(silent=True) or {})
+    cleaned, errors = validate_student_data(payload)
+    if errors:
+        return jsonify({"error": " ".join(errors), "errors": errors}), 400
+
+    if cleaned["register_number"]:
+        conflict = Student.query.filter(
+            Student.register_number == cleaned["register_number"],
+            Student.student_id != student_id,
+        ).first()
+        if conflict:
+            return (
+                jsonify(
+                    {
+                        "error": f"Register number '{cleaned['register_number']}' is already assigned to another student."
+                    }
+                ),
+                409,
+            )
+
+    if "photo" in request.files and request.files["photo"].filename:
+        new_photo, photo_err = save_uploaded_file(
+            request.files["photo"],
+            "photos",
+            "student",
+            current_app.config["ALLOWED_PHOTO_EXTENSIONS"],
+        )
+        if photo_err:
+            return jsonify({"error": photo_err}), 400
+        if student.photo_path:
+            delete_upload_file(student.photo_path)
+        student.photo_path = new_photo
+
+    for field, value in cleaned.items():
+        setattr(student, field, value)
+
+    db.session.commit()
+    return jsonify(
+        {
+            "message": "Student updated successfully.",
+            "student": student.to_dict(),
+        }
+    )
+
+
+@students_bp.route("/api/students/<int:student_id>", methods=["DELETE"])
+@login_required
+def api_delete_student(student_id: int):
+    student = db.get_or_404(Student, student_id)
+    if student.photo_path:
+        delete_upload_file(student.photo_path)
+    for app_obj in student.applications:
+        for doc in app_obj.documents:
+            delete_upload_file(doc.document_path)
+
+    db.session.delete(student)
+    db.session.commit()
+    return jsonify({"message": "Student and associated records deleted successfully."})
+
+
+@students_bp.route("/api/scholarships", methods=["GET"])
+@login_required
+def api_list_scholarships():
+    scholarships = Scholarship.query.order_by(Scholarship.scholarship_name.asc()).all()
+    return jsonify({"scholarships": [s.to_dict() for s in scholarships]})
+
+
+@students_bp.route("/api/scholarships", methods=["POST"])
+@login_required
+def api_create_scholarship():
+    payload = request.get_json(silent=True) or request.form.to_dict() or {}
+    name = str(payload.get("scholarship_name", "") or "").strip()
+    category = str(payload.get("scholarship_category", "") or "").strip()
+    description = str(payload.get("scholarship_description", "") or "").strip()
+
+    if not name or len(name) > 150:
+        return jsonify({"error": "Scholarship Name is required (max 150 chars)."}), 400
+    if not category or len(category) > 100:
+        return jsonify({"error": "Scholarship Category is required (max 100 chars)."}), 400
+
+    if Scholarship.query.filter_by(scholarship_name=name).first():
+        return jsonify({"error": f"Scholarship '{name}' already exists."}), 409
+
+    sch = Scholarship(
+        scholarship_name=name,
+        scholarship_category=category,
+        scholarship_description=description or None,
+    )
+    db.session.add(sch)
+    db.session.commit()
+    return jsonify(
+        {
+            "message": "Scholarship added successfully.",
+            "scholarship": sch.to_dict(),
+        }
+    ), 201

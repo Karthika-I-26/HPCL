@@ -1,0 +1,689 @@
+{% extends "base.html" %}
+
+{% block title %}Admin Dashboard - HPCL{% endblock %}
+
+{% block content %}
+<!-- Page Header -->
+<div class="ssms-page-header d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+  <div>
+    <h1 class="ssms-page-title">
+      <i class="bi bi-grid-1x2-fill me-2 text-primary"></i>Scholarship Applications Dashboard
+    </h1>
+    <p class="text-muted small mb-0">Search, review, import CSV/Excel records, verify documents, and manage student scholarship details</p>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    <button type="button" class="btn btn-ssms-red btn-sm px-3 py-2" id="btnOpenNewStudentModal">
+      <i class="bi bi-person-plus-fill me-1"></i> New Student
+    </button>
+    <button type="button" class="btn btn-ssms-blue btn-sm px-3 py-2" id="btnOpenCsvModal">
+      <i class="bi bi-file-earmark-spreadsheet-fill me-1"></i> Upload CSV
+    </button>
+  </div>
+</div>
+
+<!-- 4 Summary Cards -->
+<div class="row g-3 mb-3">
+  <div class="col-6 col-xl-3">
+    <div class="stat-card stat-card-total d-flex align-items-center justify-content-between">
+      <div>
+        <div class="stat-label">Total Applications</div>
+        <div class="stat-value text-primary" id="stat-total">{{ stats.total_applications }}</div>
+      </div>
+      <div class="stat-icon bg-primary bg-opacity-10 text-primary">
+        <i class="bi bi-files"></i>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-xl-3">
+    <div class="stat-card stat-card-approved d-flex align-items-center justify-content-between">
+      <div>
+        <div class="stat-label">Approved Applications</div>
+        <div class="stat-value text-success" id="stat-approved">{{ stats.approved_applications }}</div>
+      </div>
+      <div class="stat-icon bg-success bg-opacity-10 text-success">
+        <i class="bi bi-check-circle-fill"></i>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-xl-3">
+    <div class="stat-card stat-card-pending d-flex align-items-center justify-content-between">
+      <div>
+        <div class="stat-label">Pending Applications</div>
+        <div class="stat-value" style="color: #d97706;" id="stat-pending">{{ stats.pending_applications }}</div>
+      </div>
+      <div class="stat-icon" style="background-color: #fef3c7; color: #d97706;">
+        <i class="bi bi-hourglass-split"></i>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-xl-3">
+    <div class="stat-card stat-card-rejected d-flex align-items-center justify-content-between">
+      <div>
+        <div class="stat-label">Rejected Applications</div>
+        <div class="stat-value text-danger" id="stat-rejected">{{ stats.rejected_applications }}</div>
+      </div>
+      <div class="stat-icon bg-danger bg-opacity-10 text-danger">
+        <i class="bi bi-x-circle-fill"></i>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Search & Filter Section -->
+<div class="ssms-panel mb-3">
+  <div class="ssms-panel-header">
+    <span><i class="bi bi-search me-2"></i>Search &amp; Filter Student Applications</span>
+    <span class="small fw-normal opacity-75">Filter records by student name, account number, mobile number, college name, location, year, or status</span>
+  </div>
+  <div class="ssms-panel-body">
+    <form id="searchFilterForm" class="row g-2 align-items-end">
+      <div class="col-md-4 col-lg-3">
+        <label for="filterStudentName" class="form-label-compact">Student Name</label>
+        <input type="text" class="form-control form-control-sm" id="filterStudentName" placeholder="e.g., Aarav Sharma">
+      </div>
+      <div class="col-md-4 col-lg-2">
+        <label for="filterAccountNo" class="form-label-compact">Account No.</label>
+        <input type="text" class="form-control form-control-sm" id="filterAccountNo" placeholder="e.g., 304810294811">
+      </div>
+      <div class="col-md-4 col-lg-2">
+        <label for="filterMobileNumber" class="form-label-compact">Mobile Number</label>
+        <input type="text" class="form-control form-control-sm" id="filterMobileNumber" placeholder="e.g., 9845123401">
+      </div>
+      <div class="col-md-4 col-lg-3">
+        <label for="filterCollegeName" class="form-label-compact">College Name</label>
+        <input type="text" class="form-control form-control-sm" id="filterCollegeName" list="collegeOptions" placeholder="e.g., National Institute...">
+        <datalist id="collegeOptions">
+          {% for col in colleges %}
+            <option value="{{ col }}"></option>
+          {% endfor %}
+        </datalist>
+      </div>
+      <div class="col-md-4 col-lg-2">
+        <label for="filterStatus" class="form-label-compact">Application Status</label>
+        <select class="form-select form-select-sm" id="filterStatus">
+          <option value="">All Statuses</option>
+          <option value="Pending">Pending</option>
+          <option value="Approved">Approved</option>
+          <option value="Rejected">Rejected</option>
+        </select>
+      </div>
+      <div class="col-md-4 col-lg-3">
+        <label for="filterLocation" class="form-label-compact">Location</label>
+        <select class="form-select form-select-sm" id="filterLocation">
+          <option value="">All Locations</option>
+          {% for loc in locations %}
+            <option value="{{ loc }}">{{ loc }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-4 col-lg-3">
+        <label for="filterDepartment" class="form-label-compact">Department / Course</label>
+        <select class="form-select form-select-sm" id="filterDepartment">
+          <option value="">All Departments</option>
+          {% for dept in departments %}
+            <option value="{{ dept }}">{{ dept }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-4 col-lg-2">
+        <label for="filterAcademicYear" class="form-label-compact">Academic Year</label>
+        <select class="form-select form-select-sm" id="filterAcademicYear">
+          <option value="">All Years</option>
+          {% for yr in academic_years %}
+            <option value="{{ yr }}">{{ yr }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-12 col-lg-4 d-flex flex-wrap gap-2 justify-content-lg-end">
+        <button type="submit" class="btn btn-ssms-blue btn-sm px-4" id="btnSearch">
+          <i class="bi bi-search me-1"></i> Search
+        </button>
+        <button type="button" class="btn btn-ssms-red btn-sm px-4" id="btnReset">
+          <i class="bi bi-arrow-counterclockwise me-1"></i> Reset
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Student Scholarship Details Table Panel -->
+<div class="ssms-panel">
+  <div class="ssms-panel-header">
+    <div class="d-flex align-items-center gap-2">
+      <span><i class="bi bi-table me-1"></i> Student Scholarship Details</span>
+      <span class="badge bg-light text-dark" id="resultCountBadge">Loading...</span>
+    </div>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <button type="button" class="btn btn-success btn-sm" id="btnExportExcel">
+        <i class="bi bi-file-earmark-excel-fill me-1"></i> Export Excel
+      </button>
+      <div class="input-group input-group-sm" style="width: 240px;">
+        <span class="input-group-text bg-white border-end-0"><i class="bi bi-funnel text-primary"></i></span>
+        <input type="text" class="form-control border-start-0" id="tableQuickSearch" placeholder="Quick search in table...">
+      </div>
+    </div>
+  </div>
+
+  <div class="table-responsive">
+    <table class="table table-bordered ssms-table align-middle" id="applicationsTable">
+      <thead>
+        <tr>
+          <th class="text-center" style="width: 68px;">Expand</th>
+          <th class="sortable" data-sort="sr_no">Sr.No. <i class="bi bi-arrow-down-up small opacity-50 ms-1"></i></th>
+          <th class="sortable" data-sort="location">Location <i class="bi bi-arrow-down-up small opacity-50 ms-1"></i></th>
+          <th class="sortable" data-sort="college_name">College <i class="bi bi-arrow-down-up small opacity-50 ms-1"></i></th>
+          <th class="sortable" data-sort="student_name">Student Name <i class="bi bi-arrow-down-up small opacity-50 ms-1"></i></th>
+          <th class="sortable" data-sort="course">Course <i class="bi bi-arrow-down-up small opacity-50 ms-1"></i></th>
+          <th class="sortable" data-sort="current_year">Year <i class="bi bi-arrow-down-up small opacity-50 ms-1"></i></th>
+          <th class="sortable" data-sort="community">Community <i class="bi bi-arrow-down-up small opacity-50 ms-1"></i></th>
+          <th class="sortable" data-sort="community_certificate_attached">Community Certificate Attached <i class="bi bi-arrow-down-up small opacity-50 ms-1"></i></th>
+          <th class="sortable" data-sort="income">Income <i class="bi bi-arrow-down-up small opacity-50 ms-1"></i></th>
+          <th class="sortable" data-sort="income_certificate_attached">Income Certifcate Attached <i class="bi bi-arrow-down-up small opacity-50 ms-1"></i></th>
+          <th class="sortable" data-sort="cgpa">Percentage / Grade (CGPA) <i class="bi bi-arrow-down-up small opacity-50 ms-1"></i></th>
+          <th class="sortable" data-sort="bank_name">Bank Name <i class="bi bi-arrow-down-up small opacity-50 ms-1"></i></th>
+          <th class="sortable" data-sort="bank_branch">Bank Location/ Branch <i class="bi bi-arrow-down-up small opacity-50 ms-1"></i></th>
+          <th class="sortable" data-sort="account_no">Account No. <i class="bi bi-arrow-down-up small opacity-50 ms-1"></i></th>
+          <th class="sortable" data-sort="ifsc_code">IFSCCode <i class="bi bi-arrow-down-up small opacity-50 ms-1"></i></th>
+          <th class="sortable" data-sort="mobile_number">Mobile number <i class="bi bi-arrow-down-up small opacity-50 ms-1"></i></th>
+          <th class="sortable text-center" data-sort="application_status">Status <i class="bi bi-arrow-down-up small opacity-50 ms-1"></i></th>
+          <th class="text-center" style="min-width: 195px;">Action</th>
+        </tr>
+      </thead>
+      <tbody id="applicationsTableBody">
+        <tr>
+          <td colspan="19" class="text-center py-4 text-muted">
+            <div class="spinner-border spinner-border-sm text-primary me-2" role="status"></div>
+            Loading student applications...
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- New Student Modal (16 Attributes Only) -->
+<div class="modal fade" id="newStudentModal" tabindex="-1" aria-labelledby="newStudentModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header text-white" style="background-color: #002f5d; border-bottom: 3px solid #c62828;">
+        <h5 class="modal-title fw-bold" id="newStudentModalLabel">
+          <i class="bi bi-person-plus-fill me-2"></i>New Student
+        </h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form id="newStudentForm">
+        <div class="modal-body">
+          <div id="newStudentErrors" class="alert alert-danger d-none py-2 small"></div>
+          <div class="row g-2">
+            <div class="col-md-2">
+              <label class="form-label-compact">Sr.No.</label>
+              <input type="number" min="1" class="form-control form-control-sm" name="sr_no" id="nsSrNo" placeholder="e.g., 9">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Location</label>
+              <input type="text" class="form-control form-control-sm" name="location" id="nsLocation" placeholder="e.g., Chennai">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label-compact">College <span class="text-danger">*</span></label>
+              <input type="text" class="form-control form-control-sm" name="college_name" id="nsCollege" required>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Student Name <span class="text-danger">*</span></label>
+              <input type="text" class="form-control form-control-sm" name="student_name" id="nsStudentName" required>
+            </div>
+
+            <div class="col-md-3">
+              <label class="form-label-compact">Course</label>
+              <input type="text" class="form-control form-control-sm" name="course" id="nsCourse" placeholder="e.g., B.Tech CSE">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Year <span class="text-danger">*</span></label>
+              <input type="text" class="form-control form-control-sm" name="current_year" id="nsYear" placeholder="e.g., 2nd Year" required>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Community</label>
+              <input type="text" class="form-control form-control-sm" name="community" id="nsCommunity" placeholder="e.g., OBC / General / SC">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Community Certificate Attached</label>
+              <select class="form-select form-select-sm" name="community_certificate_attached" id="nsCommunityCert">
+                <option value="">Select...</option>
+                <option value="Yes">Yes</option>
+                <option value="No">No</option>
+              </select>
+            </div>
+
+            <div class="col-md-3">
+              <label class="form-label-compact">Income</label>
+              <input type="text" class="form-control form-control-sm" name="income" id="nsIncome" placeholder="e.g., 1,80,000">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Income Certifcate Attached</label>
+              <select class="form-select form-select-sm" name="income_certificate_attached" id="nsIncomeCert">
+                <option value="">Select...</option>
+                <option value="Yes">Yes</option>
+                <option value="No">No</option>
+              </select>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Percentage / Grade (CGPA) <span class="text-danger">*</span></label>
+              <input type="text" class="form-control form-control-sm" name="percentage_grade" id="nsCgpa" placeholder="e.g., 88.5% or 9.1" required>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Bank Name</label>
+              <input type="text" class="form-control form-control-sm" name="bank_name" id="nsBankName" placeholder="e.g., State Bank of India">
+            </div>
+
+            <div class="col-md-3">
+              <label class="form-label-compact">Bank Location/ Branch</label>
+              <input type="text" class="form-control form-control-sm" name="bank_branch" id="nsBankBranch" placeholder="e.g., Guindy, Chennai">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Account No.</label>
+              <input type="text" class="form-control form-control-sm" name="account_no" id="nsAccountNo" placeholder="e.g., 304810294811">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">IFSCCode</label>
+              <input type="text" class="form-control form-control-sm" name="ifsc_code" id="nsIfscCode" maxlength="11" minlength="11" pattern="[A-Za-z0-9]{11}" title="IFSC Code must be exactly 11 alphanumeric characters" style="text-transform: uppercase;" placeholder="e.g., SBIN0003301">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Mobile number <span class="text-danger">*</span></label>
+              <input type="text" class="form-control form-control-sm" name="mobile_number" id="nsMobile" placeholder="e.g., 9876543210" required>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer bg-light">
+          <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-ssms-blue btn-sm px-4">
+            <i class="bi bi-save me-1"></i> Save Student
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Upload CSV / Excel Modal -->
+<div class="modal fade" id="uploadCsvModal" tabindex="-1" aria-labelledby="uploadCsvModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content">
+      <div class="modal-header text-white" style="background-color: #002f5d; border-bottom: 3px solid #c62828;">
+        <h5 class="modal-title fw-bold" id="uploadCsvModalLabel">
+          <i class="bi bi-file-earmark-spreadsheet-fill me-2"></i>Upload Student Scholarship CSV / Excel
+        </h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form id="uploadCsvForm" enctype="multipart/form-data">
+        <div class="modal-body">
+          <div id="csvUploadAlert" class="alert alert-danger d-none py-2 small"></div>
+
+          <div class="alert alert-info py-2 small mb-3">
+            <strong>Expected Column Names:</strong><br>
+            <code>Sr.No.</code>, <code>Location</code>, <code>College</code>, <code>Student Name</code>, <code>Course</code>, <code>Year</code>,
+            <code>Community</code>, <code>Community Certificate Attached</code>, <code>Income</code>, <code>Income Certifcate Attached</code>,
+            <code>Percentage / Grade (CGPA)</code>, <code>Bank Name</code>, <code>Bank Location/ Branch</code>, <code>Account No.</code>,
+            <code>IFSCCode</code>, <code>Mobile number</code>
+            <div class="mt-2 d-flex flex-wrap gap-2">
+              <a href="/api/applications/csv-template" class="btn btn-outline-primary btn-sm">
+                <i class="bi bi-filetype-csv me-1"></i> Download CSV Template
+              </a>
+              <a href="/api/applications/csv-template?format=xlsx" class="btn btn-outline-success btn-sm">
+                <i class="bi bi-file-earmark-excel me-1"></i> Download Excel Template (.xlsx)
+              </a>
+            </div>
+          </div>
+
+          <div class="row g-2">
+            <div class="col-12">
+              <label class="form-label-compact">Select CSV or Excel File (<code>.csv</code>, <code>.xlsx</code>) <span class="text-danger">*</span></label>
+              <input type="file" class="form-control form-control-sm" id="csvFileInput" name="csv_file" accept=".csv,.xlsx" required>
+            </div>
+            <div class="col-md-5">
+              <label class="form-label-compact">Default Scholarship Scheme</label>
+              <select class="form-select form-select-sm" name="scholarship_id" id="csvDefaultScholarship">
+                {% for s in scholarships %}
+                  <option value="{{ s.scholarship_id }}">{{ s.scholarship_name }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label-compact">Default Academic Year</label>
+              <input type="text" class="form-control form-control-sm" name="academic_year" value="2025-2026" required>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Default Status</label>
+              <select class="form-select form-select-sm" name="application_status">
+                <option value="Pending">Pending</option>
+                <option value="Approved">Approved</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer bg-light">
+          <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-ssms-blue btn-sm px-4">
+            <i class="bi bi-cloud-upload-fill me-1"></i> Upload &amp; Import Records
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Edit Application & Student Modal -->
+<div class="modal fade" id="applicationModal" tabindex="-1" aria-labelledby="applicationModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header text-white" style="background-color: #002f5d; border-bottom: 3px solid #c62828;">
+        <h5 class="modal-title fw-bold" id="applicationModalLabel">Edit Student Scholarship Record</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form id="applicationForm" enctype="multipart/form-data">
+        <div class="modal-body">
+          <div id="appFormErrors" class="alert alert-danger d-none py-2 small"></div>
+          <input type="hidden" id="editApplicationId" value="">
+
+          <!-- Personal, Academic & Financial Fields -->
+          <h6 class="fw-bold text-primary border-bottom pb-1 mb-2"><i class="bi bi-person-vcard me-1"></i> A. Student &amp; Academic Details</h6>
+          <div class="row g-2 mb-3">
+            <div class="col-md-2">
+              <label class="form-label-compact">Sr.No.</label>
+              <input type="number" min="1" class="form-control form-control-sm" name="sr_no" id="formSrNo">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label-compact">Student Name <span class="text-danger">*</span></label>
+              <input type="text" class="form-control form-control-sm" name="student_name" id="formStudentName" required>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Location</label>
+              <input type="text" class="form-control form-control-sm" name="location" id="formLocation">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Mobile number <span class="text-danger">*</span></label>
+              <input type="text" class="form-control form-control-sm" name="mobile_number" id="formMobile" required>
+            </div>
+            <div class="col-md-5">
+              <label class="form-label-compact">College <span class="text-danger">*</span></label>
+              <input type="text" class="form-control form-control-sm" name="college_name" id="formCollegeName" required>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Course</label>
+              <input type="text" class="form-control form-control-sm" name="course" id="formCourse">
+            </div>
+            <div class="col-md-2">
+              <label class="form-label-compact">Year <span class="text-danger">*</span></label>
+              <input type="text" class="form-control form-control-sm" name="current_year" id="formCurrentYear" required>
+            </div>
+            <div class="col-md-2">
+              <label class="form-label-compact">Percentage / Grade (CGPA) <span class="text-danger">*</span></label>
+              <input type="text" class="form-control form-control-sm" name="percentage_grade" id="formCgpa" required>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Community</label>
+              <input type="text" class="form-control form-control-sm" name="community" id="formCommunity">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Community Certificate Attached</label>
+              <select class="form-select form-select-sm" name="community_certificate_attached" id="formCommunityCert">
+                <option value="">Select...</option>
+                <option value="Yes">Yes</option>
+                <option value="No">No</option>
+              </select>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Income</label>
+              <input type="text" class="form-control form-control-sm" name="income" id="formIncome">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Income Certifcate Attached</label>
+              <select class="form-select form-select-sm" name="income_certificate_attached" id="formIncomeCert">
+                <option value="">Select...</option>
+                <option value="Yes">Yes</option>
+                <option value="No">No</option>
+              </select>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Bank Name</label>
+              <input type="text" class="form-control form-control-sm" name="bank_name" id="formBankName">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Bank Location/ Branch</label>
+              <input type="text" class="form-control form-control-sm" name="bank_branch" id="formBankBranch">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Account No.</label>
+              <input type="text" class="form-control form-control-sm" name="account_no" id="formAccountNo">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">IFSCCode</label>
+              <input type="text" class="form-control form-control-sm" name="ifsc_code" id="formIfscCode" maxlength="11" minlength="11" pattern="[A-Za-z0-9]{11}" title="IFSC Code must be exactly 11 alphanumeric characters" style="text-transform: uppercase;">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Date of Birth</label>
+              <input type="date" class="form-control form-control-sm" name="date_of_birth" id="formDob">
+            </div>
+            <div class="col-md-2">
+              <label class="form-label-compact">Gender</label>
+              <select class="form-select form-select-sm" name="gender" id="formGender">
+                <option value="">Select...</option>
+                <option value="Male">Male</option>
+                <option value="Female">Female</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label-compact">Email Address</label>
+              <input type="email" class="form-control form-control-sm" name="email" id="formEmail">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Department</label>
+              <input type="text" class="form-control form-control-sm" name="department" id="formDepartment">
+            </div>
+            <div class="col-md-8">
+              <label class="form-label-compact">Residential Address</label>
+              <input type="text" class="form-control form-control-sm" name="address" id="formAddress">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label-compact">Student Photograph (Optional)</label>
+              <input type="file" class="form-control form-control-sm" name="photo" id="formPhoto" accept=".png,.jpg,.jpeg,.webp">
+            </div>
+          </div>
+
+          <!-- Scholarship Application Fields -->
+          <h6 class="fw-bold text-primary border-bottom pb-1 mb-2"><i class="bi bi-award-fill me-1"></i> B. Scholarship Status &amp; Remarks</h6>
+          <div class="row g-2 mb-3">
+            <div class="col-md-4">
+              <label class="form-label-compact">Scholarship Scheme <span class="text-danger">*</span></label>
+              <select class="form-select form-select-sm" name="scholarship_id" id="formScholarshipId" required>
+                <option value="">Select Scholarship...</option>
+                {% for s in scholarships %}
+                  <option value="{{ s.scholarship_id }}">{{ s.scholarship_name }} ({{ s.scholarship_category }})</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-md-2">
+              <label class="form-label-compact">Academic Year <span class="text-danger">*</span></label>
+              <input type="text" class="form-control form-control-sm" name="academic_year" id="formAcademicYear" value="2025-2026" required>
+            </div>
+            <div class="col-md-2">
+              <label class="form-label-compact">Application Date <span class="text-danger">*</span></label>
+              <input type="date" class="form-control form-control-sm" name="application_date" id="formApplicationDate" required>
+            </div>
+            <div class="col-md-2">
+              <label class="form-label-compact">Amount (INR)</label>
+              <input type="number" step="0.01" min="0" class="form-control form-control-sm" name="scholarship_amount" id="formAmount">
+            </div>
+            <div class="col-md-2">
+              <label class="form-label-compact">Application Status</label>
+              <select class="form-select form-select-sm" name="application_status" id="formStatus">
+                <option value="Pending">Pending</option>
+                <option value="Approved">Approved</option>
+                <option value="Rejected">Rejected</option>
+              </select>
+            </div>
+            <div class="col-12">
+              <label class="form-label-compact">Admin Remarks</label>
+              <input type="text" class="form-control form-control-sm" name="admin_remarks" id="formRemarks">
+            </div>
+          </div>
+
+          <!-- Document Upload Slots -->
+          <h6 class="fw-bold text-danger border-bottom pb-1 mb-2"><i class="bi bi-file-earmark-arrow-up-fill me-1"></i> C. Supporting Documents (PDF, PNG, JPG - optional)</h6>
+          <div class="row g-2">
+            <div class="col-md-4">
+              <label class="form-label-compact">Aadhaar Document</label>
+              <input type="file" class="form-control form-control-sm" name="doc_aadhaar" accept=".pdf,.png,.jpg,.jpeg">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label-compact">Income Certificate</label>
+              <input type="file" class="form-control form-control-sm" name="doc_income" accept=".pdf,.png,.jpg,.jpeg">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label-compact">Community Certificate</label>
+              <input type="file" class="form-control form-control-sm" name="doc_community" accept=".pdf,.png,.jpg,.jpeg">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label-compact">Bonafide Certificate</label>
+              <input type="file" class="form-control form-control-sm" name="doc_bonafide" accept=".pdf,.png,.jpg,.jpeg">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label-compact">Marksheet</label>
+              <input type="file" class="form-control form-control-sm" name="doc_marksheet" accept=".pdf,.png,.jpg,.jpeg">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label-compact">Other Supporting Document</label>
+              <input type="file" class="form-control form-control-sm" name="doc_other" accept=".pdf,.png,.jpg,.jpeg">
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer bg-light">
+          <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-ssms-blue btn-sm px-4" id="btnSaveApplication">
+            <i class="bi bi-save me-1"></i> Save Changes
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Update Status & Remarks Modal -->
+<div class="modal fade" id="statusModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header text-white" style="background-color: #002f5d; border-bottom: 3px solid #c62828;">
+        <h5 class="modal-title fw-bold">Review &amp; Update Application Status</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <form id="statusForm">
+        <div class="modal-body">
+          <input type="hidden" id="statusAppId">
+          <div class="mb-2 small text-muted" id="statusStudentBanner"></div>
+          <div class="mb-3">
+            <label class="form-label-compact">Application Status</label>
+            <select class="form-select form-select-sm" id="statusSelect" required>
+              <option value="Approved">Approved (Green)</option>
+              <option value="Pending">Pending (Orange)</option>
+              <option value="Rejected">Rejected (Red)</option>
+            </select>
+          </div>
+          <div class="mb-2">
+            <label class="form-label-compact">Administrator Remarks</label>
+            <textarea class="form-control form-control-sm" id="statusRemarks" rows="3" placeholder="Enter remarks for approval, pending verification, or rejection reason..."></textarea>
+          </div>
+          <div class="alert alert-danger py-2 small d-none mb-0 mt-2" id="manualRejectConfirmGroup">
+            <div class="form-check mb-0">
+              <input class="form-check-input" type="checkbox" id="manualRejectConfirmCheckbox">
+              <label class="form-check-label fw-semibold" for="manualRejectConfirmCheckbox">
+                Manual Permission: Confirm rejecting this application.
+              </label>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer bg-light">
+          <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-ssms-blue btn-sm px-3">Update Status</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Quick Upload Document Modal -->
+<div class="modal fade" id="uploadDocModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header text-white" style="background-color: #002f5d; border-bottom: 3px solid #c62828;">
+        <h5 class="modal-title fw-bold">Upload Supporting Document</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <form id="uploadDocForm" enctype="multipart/form-data">
+        <div class="modal-body">
+          <input type="hidden" id="uploadDocAppId">
+          <div class="mb-3">
+            <label class="form-label-compact">Document Type / Name <span class="text-danger">*</span></label>
+            <select class="form-select form-select-sm" id="uploadDocName" name="document_name" required>
+              <option value="Aadhaar Document">Aadhaar Document</option>
+              <option value="Income Certificate">Income Certificate</option>
+              <option value="Community Certificate">Community Certificate</option>
+              <option value="Bonafide Certificate">Bonafide Certificate</option>
+              <option value="Marksheet">Marksheet</option>
+              <option value="Other Supporting Document">Other Supporting Document</option>
+            </select>
+          </div>
+          <div class="mb-2">
+            <label class="form-label-compact">Select File (PDF, PNG, JPG - max 10MB) <span class="text-danger">*</span></label>
+            <input type="file" class="form-control form-control-sm" id="uploadDocFile" name="document_file" accept=".pdf,.png,.jpg,.jpeg" required>
+          </div>
+        </div>
+        <div class="modal-footer bg-light">
+          <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-ssms-blue btn-sm px-3">Upload Document</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Document Preview Modal -->
+<div class="modal fade" id="docPreviewModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-xl modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header text-white" style="background-color: #002f5d; border-bottom: 3px solid #c62828;">
+        <h5 class="modal-title fw-bold" id="docPreviewTitle">Document Preview</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body p-0 bg-dark text-center" style="min-height: 70vh;">
+        <iframe id="docPreviewFrame" src="" class="w-100 border-0" style="height: 72vh; background: #fff;"></iframe>
+      </div>
+      <div class="modal-footer bg-light">
+        <a href="#" id="docPreviewDownloadBtn" class="btn btn-ssms-blue btn-sm"><i class="bi bi-download me-1"></i> Download</a>
+        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Delete Confirmation Modal -->
+<div class="modal fade" id="deleteConfirmModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header bg-danger text-white">
+        <h5 class="modal-title fw-bold"><i class="bi bi-exclamation-triangle-fill me-2"></i>Confirm Deletion</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <p class="mb-0" id="deleteConfirmText">Are you sure you want to delete this application record?</p>
+      </div>
+      <div class="modal-footer bg-light">
+        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-danger btn-sm px-3" id="btnConfirmDelete">Delete Record</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+{% endblock %}

@@ -1,0 +1,271 @@
+{% extends "base.html" %}
+
+{% block title %}Schemes - HPCL{% endblock %}
+
+{% block content %}
+<div class="ssms-page-header d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+  <div>
+    <h1 class="ssms-page-title">
+      <i class="bi bi-award-fill me-2 text-primary"></i>Scholarship Schemes
+    </h1>
+    <p class="text-muted small mb-0">Manage available scholarship schemes and review registered students</p>
+  </div>
+  <div class="d-flex gap-2">
+    <button type="button" class="btn btn-ssms-blue btn-sm px-3" id="btnAddScholarship">
+      <i class="bi bi-award-fill me-1"></i> Add Scholarship Scheme
+    </button>
+  </div>
+</div>
+
+<!-- Search Students -->
+<div class="ssms-panel mb-3">
+  <div class="ssms-panel-header">
+    <span><i class="bi bi-search me-2"></i>Search Students</span>
+  </div>
+  <div class="ssms-panel-body">
+    <form id="studentSearchForm" class="row g-2 align-items-end">
+      <div class="col-md-3">
+        <label class="form-label-compact">Search (Name, College, Course, Bank)</label>
+        <input type="text" class="form-control form-control-sm" id="studentSearchQuery" placeholder="Name, college, course...">
+      </div>
+      <div class="col-md-2">
+        <label class="form-label-compact">Account No.</label>
+        <input type="text" class="form-control form-control-sm" id="studentSearchAccountNo" placeholder="e.g., 304810294811">
+      </div>
+      <div class="col-md-2">
+        <label class="form-label-compact">Mobile Number</label>
+        <input type="text" class="form-control form-control-sm" id="studentSearchMobile" placeholder="e.g., 9845123401">
+      </div>
+      <div class="col-md-2">
+        <label class="form-label-compact">Department</label>
+        <select class="form-select form-select-sm" id="studentFilterDept">
+          <option value="">All Departments</option>
+          {% for dept in departments %}
+            <option value="{{ dept }}">{{ dept }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3 d-flex gap-2">
+        <button type="submit" class="btn btn-ssms-blue btn-sm px-3"><i class="bi bi-search me-1"></i> Search</button>
+        <button type="button" class="btn btn-ssms-red btn-sm px-3" id="btnResetStudentSearch"><i class="bi bi-arrow-counterclockwise me-1"></i> Reset</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Registered Students Table -->
+<div class="ssms-panel mb-4">
+  <div class="ssms-panel-header">
+    <span><i class="bi bi-table me-1"></i> Registered Students</span>
+    <span class="badge bg-light text-dark" id="studentsCountBadge">{{ students|length }} Students</span>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-bordered ssms-table align-middle">
+      <thead>
+        <tr>
+          <th>Student Name</th>
+          <th>Location</th>
+          <th>College</th>
+          <th>Course</th>
+          <th>Year</th>
+          <th>Bank Name</th>
+          <th>Account No.</th>
+          <th>IFSCCode</th>
+          <th>Mobile number</th>
+          <th class="text-center">Applications</th>
+          <th class="text-center">Action</th>
+        </tr>
+      </thead>
+      <tbody id="studentsTableBody">
+        <tr><td colspan="11" class="text-center py-3 text-muted">Loading students...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Scholarship Schemes Table -->
+<div class="ssms-panel">
+  <div class="ssms-panel-header">
+    <span><i class="bi bi-award me-1"></i> Available Scholarship Schemes</span>
+    <span class="badge bg-light text-dark" id="schemesCountBadge">{{ scholarships|length }} Schemes</span>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-bordered ssms-table align-middle">
+      <thead>
+        <tr>
+          <th style="width: 80px;">ID</th>
+          <th>Scholarship Name</th>
+          <th>Category</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody id="scholarshipsTableBody">
+        {% for s in scholarships %}
+        <tr>
+          <td class="fw-bold text-primary">SCH-{{ "%03d"|format(s.scholarship_id) }}</td>
+          <td class="fw-semibold">{{ s.scholarship_name }}</td>
+          <td><span class="badge bg-primary bg-opacity-10 text-primary border border-primary-subtle">{{ s.scholarship_category }}</span></td>
+          <td class="text-muted small">{{ s.scholarship_description or "-" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Add / Edit Student Modal -->
+<div class="modal fade" id="studentModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content">
+      <div class="modal-header text-white" style="background-color: #002f5d; border-bottom: 3px solid #c62828;">
+        <h5 class="modal-title fw-bold" id="studentModalTitle">Add Student</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <form id="studentForm" enctype="multipart/form-data">
+        <div class="modal-body">
+          <div id="studentFormError" class="alert alert-danger d-none py-2 small"></div>
+          <input type="hidden" id="editStudentId" value="">
+          <div class="row g-2">
+            <div class="col-md-6">
+              <label class="form-label-compact">Student Name <span class="text-danger">*</span></label>
+              <input type="text" class="form-control form-control-sm" name="student_name" id="stName" required>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label-compact">Location</label>
+              <input type="text" class="form-control form-control-sm" name="location" id="stLocation">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label-compact">Date of Birth</label>
+              <input type="date" class="form-control form-control-sm" name="date_of_birth" id="stDob">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label-compact">Gender</label>
+              <select class="form-select form-select-sm" name="gender" id="stGender">
+                <option value="">Select...</option>
+                <option value="Male">Male</option>
+                <option value="Female">Female</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label-compact">Mobile number <span class="text-danger">*</span></label>
+              <input type="text" class="form-control form-control-sm" name="mobile_number" id="stMobile" required>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label-compact">Bank Name</label>
+              <input type="text" class="form-control form-control-sm" name="bank_name" id="stBankName">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label-compact">Bank Location/ Branch</label>
+              <input type="text" class="form-control form-control-sm" name="bank_branch" id="stBankBranch">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label-compact">Account No.</label>
+              <input type="text" class="form-control form-control-sm" name="account_no" id="stAccountNo" placeholder="e.g., 304810294811">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label-compact">IFSCCode</label>
+              <input type="text" class="form-control form-control-sm" name="ifsc_code" id="stIfscCode" maxlength="11" minlength="11" pattern="[A-Za-z0-9]{11}" title="IFSC Code must be exactly 11 alphanumeric characters" style="text-transform: uppercase;" placeholder="11-char IFSC">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label-compact">Email</label>
+              <input type="email" class="form-control form-control-sm" name="email" id="stEmail">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label-compact">Photo (Optional)</label>
+              <input type="file" class="form-control form-control-sm" name="photo" id="stPhoto" accept=".png,.jpg,.jpeg,.webp">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Community</label>
+              <input type="text" class="form-control form-control-sm" name="community" id="stCommunity">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Community Certificate Attached</label>
+              <select class="form-select form-select-sm" name="community_certificate_attached" id="stCommunityCert">
+                <option value="">Select...</option>
+                <option value="Yes">Yes</option>
+                <option value="No">No</option>
+              </select>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Income</label>
+              <input type="text" class="form-control form-control-sm" name="income" id="stIncome">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Income Certifcate Attached</label>
+              <select class="form-select form-select-sm" name="income_certificate_attached" id="stIncomeCert">
+                <option value="">Select...</option>
+                <option value="Yes">Yes</option>
+                <option value="No">No</option>
+              </select>
+            </div>
+            <div class="col-12">
+              <label class="form-label-compact">Residential Address</label>
+              <textarea class="form-control form-control-sm" name="address" id="stAddress" rows="2"></textarea>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label-compact">College <span class="text-danger">*</span></label>
+              <input type="text" class="form-control form-control-sm" name="college_name" id="stCollege" required>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Course</label>
+              <input type="text" class="form-control form-control-sm" name="course" id="stCourse">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label-compact">Year <span class="text-danger">*</span></label>
+              <select class="form-select form-select-sm" name="current_year" id="stYear" required>
+                <option value="">Select...</option>
+                <option value="1st Year">1st Year</option>
+                <option value="2nd Year">2nd Year</option>
+                <option value="3rd Year">3rd Year</option>
+                <option value="4th Year">4th Year</option>
+                <option value="5th Year">5th Year</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer bg-light">
+          <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-ssms-blue btn-sm px-4">Save Student</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Add Scholarship Scheme Modal -->
+<div class="modal fade" id="scholarshipModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header text-white" style="background-color: #002f5d; border-bottom: 3px solid #c62828;">
+        <h5 class="modal-title fw-bold">Add Scholarship Scheme</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <form id="scholarshipForm">
+        <div class="modal-body">
+          <div class="mb-2">
+            <label class="form-label-compact">Scholarship Name <span class="text-danger">*</span></label>
+            <input type="text" class="form-control form-control-sm" id="schName" required>
+          </div>
+          <div class="mb-2">
+            <label class="form-label-compact">Category <span class="text-danger">*</span></label>
+            <input type="text" class="form-control form-control-sm" id="schCategory" placeholder="e.g., Merit-Based, Need-Based" required>
+          </div>
+          <div class="mb-2">
+            <label class="form-label-compact">Description</label>
+            <textarea class="form-control form-control-sm" id="schDesc" rows="3"></textarea>
+          </div>
+        </div>
+        <div class="modal-footer bg-light">
+          <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-ssms-blue btn-sm px-3">Add Scheme</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="{{ url_for('static', filename='js/students.js') }}"></script>
+{% endblock %}

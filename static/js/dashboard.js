@@ -1,0 +1,729 @@
+/**
+ * Dashboard controller: search/filtering, sorting, expandable 4-section details,
+ * CSV/Excel upload & export, application editing, status/remarks updates, and document handling.
+ */
+(function () {
+  const { escapeHtml, showToast, apiFetch, statusBadgeHtml, formatCurrency } = window.SSMS;
+
+  const TABLE_COL_COUNT = 19;
+
+  const state = {
+    applications: [],
+    expandedIds: new Set(),
+    sortBy: "sr_no",
+    sortDir: "asc",
+    deleteTargetId: null,
+  };
+
+  const els = {
+    tableBody: document.getElementById("applicationsTableBody"),
+    resultCount: document.getElementById("resultCountBadge"),
+    statTotal: document.getElementById("stat-total"),
+    statApproved: document.getElementById("stat-approved"),
+    statPending: document.getElementById("stat-pending"),
+    statRejected: document.getElementById("stat-rejected"),
+    filterForm: document.getElementById("searchFilterForm"),
+    quickSearch: document.getElementById("tableQuickSearch"),
+  };
+
+  const modals = {
+    newStudent: new bootstrap.Modal(document.getElementById("newStudentModal")),
+    csv: new bootstrap.Modal(document.getElementById("uploadCsvModal")),
+    app: new bootstrap.Modal(document.getElementById("applicationModal")),
+    status: new bootstrap.Modal(document.getElementById("statusModal")),
+    uploadDoc: new bootstrap.Modal(document.getElementById("uploadDocModal")),
+    docPreview: new bootstrap.Modal(document.getElementById("docPreviewModal")),
+    deleteConfirm: new bootstrap.Modal(document.getElementById("deleteConfirmModal")),
+  };
+
+  const STANDARD_DOC_SLOTS = [
+    "Aadhaar Document",
+    "Income Certificate",
+    "Community Certificate",
+    "Bonafide Certificate",
+    "Marksheet",
+  ];
+
+  function updateSummaryCards(stats) {
+    if (!stats) return;
+    els.statTotal.textContent = stats.total_applications ?? 0;
+    els.statApproved.textContent = stats.approved_applications ?? 0;
+    els.statPending.textContent = stats.pending_applications ?? 0;
+    els.statRejected.textContent = stats.rejected_applications ?? 0;
+  }
+
+  async function refreshFilterDropdowns() {
+    try {
+      const data = await apiFetch("/api/filters/options");
+      const deptSelect = document.getElementById("filterDepartment");
+      const locSelect = document.getElementById("filterLocation");
+      const collegeList = document.getElementById("collegeOptions");
+      const yearSelect = document.getElementById("filterAcademicYear");
+
+      const currentDept = deptSelect.value;
+      deptSelect.innerHTML = '<option value="">All Departments</option>';
+      (data.departments || []).forEach((d) => {
+        const opt = document.createElement("option");
+        opt.value = d;
+        opt.textContent = d;
+        deptSelect.appendChild(opt);
+      });
+      deptSelect.value = currentDept;
+
+      if (locSelect) {
+        const currentLoc = locSelect.value;
+        locSelect.innerHTML = '<option value="">All Locations</option>';
+        (data.locations || []).forEach((loc) => {
+          const opt = document.createElement("option");
+          opt.value = loc;
+          opt.textContent = loc;
+          locSelect.appendChild(opt);
+        });
+        locSelect.value = currentLoc;
+      }
+
+      if (collegeList) {
+        collegeList.innerHTML = "";
+        (data.colleges || []).forEach((col) => {
+          const opt = document.createElement("option");
+          opt.value = col;
+          collegeList.appendChild(opt);
+        });
+      }
+
+      const currentYear = yearSelect.value;
+      yearSelect.innerHTML = '<option value="">All Years</option>';
+      (data.academic_years || []).forEach((y) => {
+        const opt = document.createElement("option");
+        opt.value = y;
+        opt.textContent = y;
+        yearSelect.appendChild(opt);
+      });
+      yearSelect.value = currentYear;
+    } catch (_) {
+      // Non-critical dropdown refresh failure
+    }
+  }
+
+  function buildQueryParams() {
+    const params = new URLSearchParams();
+    const fields = {
+      student_name: document.getElementById("filterStudentName").value.trim(),
+      account_no: document.getElementById("filterAccountNo").value.trim(),
+      mobile_number: document.getElementById("filterMobileNumber").value.trim(),
+      college_name: document.getElementById("filterCollegeName").value.trim(),
+      location: document.getElementById("filterLocation").value,
+      department: document.getElementById("filterDepartment").value,
+      academic_year: document.getElementById("filterAcademicYear").value,
+      status: document.getElementById("filterStatus").value,
+      quick_search: els.quickSearch.value.trim(),
+      sort_by: state.sortBy,
+      sort_dir: state.sortDir,
+    };
+
+    Object.entries(fields).forEach(([k, v]) => {
+      if (v) params.set(k, v);
+    });
+    return params.toString();
+  }
+
+  async function fetchApplications() {
+    try {
+      const qs = buildQueryParams();
+      const data = await apiFetch(`/api/applications?${qs}`);
+      state.applications = data.applications || [];
+      updateSummaryCards(data.stats);
+      renderTable();
+    } catch (err) {
+      els.tableBody.innerHTML = `
+        <tr>
+          <td colspan="${TABLE_COL_COUNT}" class="text-center py-4 text-danger">
+            <i class="bi bi-exclamation-circle me-1"></i> ${escapeHtml(err.message)}
+          </td>
+        </tr>
+      `;
+      showToast(err.message, "danger");
+    }
+  }
+
+  function buildDocumentSectionHtml(app) {
+    const docs = app.documents || [];
+    const byName = new Map();
+    const extraDocs = [];
+
+    docs.forEach((doc) => {
+      if (STANDARD_DOC_SLOTS.includes(doc.document_name) && !byName.has(doc.document_name)) {
+        byName.set(doc.document_name, doc);
+      } else {
+        extraDocs.push(doc);
+      }
+    });
+
+    const rows = [];
+    STANDARD_DOC_SLOTS.forEach((slotName) => {
+      const doc = byName.get(slotName);
+      if (doc) {
+        rows.push(renderUploadedDocRow(doc));
+      } else {
+        rows.push(`
+          <div class="doc-item-row bg-white text-muted">
+            <div class="small"><i class="bi bi-file-earmark me-1"></i> ${escapeHtml(slotName)}</div>
+            <span class="badge bg-light text-secondary border">Not Uploaded</span>
+          </div>
+        `);
+      }
+    });
+
+    extraDocs.forEach((doc) => {
+      rows.push(renderUploadedDocRow(doc));
+    });
+
+    return rows.join("");
+  }
+
+  function renderUploadedDocRow(doc) {
+    return `
+      <div class="doc-item-row">
+        <div class="small fw-semibold text-dark text-truncate" title="${escapeHtml(doc.document_name)}">
+          <i class="bi bi-file-earmark-check-fill text-success me-1"></i> ${escapeHtml(doc.document_name)}
+          <span class="text-muted fw-normal ms-1">(${escapeHtml(doc.upload_date || "")})</span>
+        </div>
+        <div class="d-flex gap-1 flex-shrink-0">
+          <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2 btn-view-doc"
+                  data-doc-id="${doc.document_id}" data-doc-name="${escapeHtml(doc.document_name)}" title="View Document">
+            <i class="bi bi-eye"></i> View
+          </button>
+          <a href="/documents/${doc.document_id}/download" class="btn btn-outline-success btn-sm py-0 px-2" title="Download Document">
+            <i class="bi bi-download"></i> Download
+          </a>
+        </div>
+      </div>
+    `;
+  }
+
+  function buildDetailRowHtml(app) {
+    const st = app.student || {};
+    const sch = app.scholarship || {};
+    const photoUrl = st.photo_path
+      ? `/uploads/${escapeHtml(st.photo_path)}`
+      : "/static/images/default-avatar.svg";
+
+    return `
+      <tr class="detail-row" data-detail-for="${app.application_id}">
+        <td colspan="${TABLE_COL_COUNT}">
+          <div class="detail-container">
+            <div class="row g-3">
+              <!-- A. Personal Information -->
+              <div class="col-lg-6">
+                <div class="detail-section-card">
+                  <div class="detail-section-title">
+                    <span><i class="bi bi-person-lines-fill me-1"></i> A. Personal Information</span>
+                  </div>
+                  <div class="detail-section-body d-flex flex-column flex-sm-row gap-3">
+                    <div class="text-center flex-shrink-0">
+                      <img src="${photoUrl}" alt="${escapeHtml(st.student_name)}" class="student-photo-box" onerror="this.src='/static/images/default-avatar.svg'">
+                    </div>
+                    <div class="flex-grow-1">
+                      <div class="detail-kv"><span class="detail-key">Full Name</span><span class="detail-val">${escapeHtml(st.student_name)}</span></div>
+                      <div class="detail-kv"><span class="detail-key">Location</span><span class="detail-val">${escapeHtml(st.location || "-")}</span></div>
+                      <div class="detail-kv"><span class="detail-key">Date of Birth</span><span class="detail-val">${escapeHtml(st.date_of_birth || "-")}</span></div>
+                      <div class="detail-kv"><span class="detail-key">Gender</span><span class="detail-val">${escapeHtml(st.gender || "-")}</span></div>
+                      <div class="detail-kv"><span class="detail-key">Mobile Number</span><span class="detail-val">${escapeHtml(st.mobile_number)}</span></div>
+                      <div class="detail-kv"><span class="detail-key">Email Address</span><span class="detail-val">${escapeHtml(st.email || "-")}</span></div>
+                      <div class="detail-kv"><span class="detail-key">Community</span><span class="detail-val">${escapeHtml(st.community || "-")} (Cert: ${escapeHtml(st.community_certificate_attached || "No")})</span></div>
+                      <div class="detail-kv"><span class="detail-key">Income</span><span class="detail-val">${escapeHtml(st.income || "-")} (Cert: ${escapeHtml(st.income_certificate_attached || "No")})</span></div>
+                      <div class="detail-kv"><span class="detail-key">Residential Address</span><span class="detail-val">${escapeHtml(st.address || "-")}</span></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- B. Academic Information -->
+              <div class="col-lg-6">
+                <div class="detail-section-card">
+                  <div class="detail-section-title">
+                    <span><i class="bi bi-book-half me-1"></i> B. Academic Information</span>
+                  </div>
+                  <div class="detail-section-body">
+                    <div class="detail-kv"><span class="detail-key">College</span><span class="detail-val fw-semibold">${escapeHtml(st.college_name)}</span></div>
+                    <div class="detail-kv"><span class="detail-key">Course</span><span class="detail-val">${escapeHtml(st.course || st.degree || "-")}</span></div>
+                    <div class="detail-kv"><span class="detail-key">Department</span><span class="detail-val">${escapeHtml(st.department || "-")}</span></div>
+                    <div class="detail-kv"><span class="detail-key">Year</span><span class="detail-val">${escapeHtml(st.current_year)}</span></div>
+                    <div class="detail-kv"><span class="detail-key">Percentage / Grade (CGPA)</span><span class="detail-val fw-bold text-primary">${escapeHtml(app.percentage_grade || app.cgpa)}</span></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- C. Scholarship & Bank Information -->
+              <div class="col-lg-6">
+                <div class="detail-section-card">
+                  <div class="detail-section-title accent-red">
+                    <span><i class="bi bi-award-fill me-1"></i> C. Scholarship &amp; Bank Information</span>
+                    <div class="d-flex gap-1">
+                      <button type="button" class="btn btn-success btn-sm py-0 px-2 btn-quick-status" data-id="${app.application_id}" data-status="Approved">Approve</button>
+                      <button type="button" class="btn btn-danger btn-sm py-0 px-2 btn-quick-status" data-id="${app.application_id}" data-status="Rejected">Reject</button>
+                      <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2 btn-open-status" data-id="${app.application_id}">Remarks</button>
+                    </div>
+                  </div>
+                  <div class="detail-section-body">
+                    <div class="detail-kv"><span class="detail-key">Scholarship Name</span><span class="detail-val fw-semibold">${escapeHtml(sch.scholarship_name)}</span></div>
+                    <div class="detail-kv"><span class="detail-key">Academic Year</span><span class="detail-val">${escapeHtml(app.academic_year)}</span></div>
+                    <div class="detail-kv"><span class="detail-key">Application Date</span><span class="detail-val">${escapeHtml(app.application_date)}</span></div>
+                    <div class="detail-kv"><span class="detail-key">Scholarship Amount</span><span class="detail-val">${formatCurrency(app.scholarship_amount)}</span></div>
+                    <div class="detail-kv"><span class="detail-key">Bank Name</span><span class="detail-val">${escapeHtml(st.bank_name || "-")}</span></div>
+                    <div class="detail-kv"><span class="detail-key">Bank Location/ Branch</span><span class="detail-val">${escapeHtml(st.bank_branch || "-")}</span></div>
+                    <div class="detail-kv"><span class="detail-key">Account No.</span><span class="detail-val fw-bold">${escapeHtml(st.account_no || "-")}</span></div>
+                    <div class="detail-kv"><span class="detail-key">IFSCCode</span><span class="detail-val">${escapeHtml(st.ifsc_code || "-")}</span></div>
+                    <div class="detail-kv"><span class="detail-key">Application Status</span><span class="detail-val">${statusBadgeHtml(app.application_status)}</span></div>
+                    <div class="detail-kv"><span class="detail-key">Admin Remarks</span><span class="detail-val">${escapeHtml(app.admin_remarks || "No remarks recorded.")}</span></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- D. Document Information -->
+              <div class="col-lg-6">
+                <div class="detail-section-card">
+                  <div class="detail-section-title accent-red">
+                    <span><i class="bi bi-folder2-open me-1"></i> D. Document Information</span>
+                    <button type="button" class="btn btn-ssms-blue btn-sm py-0 px-2 btn-open-upload" data-id="${app.application_id}">
+                      <i class="bi bi-upload me-1"></i> Upload
+                    </button>
+                  </div>
+                  <div class="detail-section-body">
+                    ${buildDocumentSectionHtml(app)}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </td>
+      </tr>
+    `;
+  }
+
+  function renderTable() {
+    const count = state.applications.length;
+    els.resultCount.textContent = `${count} Record${count === 1 ? "" : "s"}`;
+
+    if (count === 0) {
+      els.tableBody.innerHTML = `
+        <tr>
+          <td colspan="${TABLE_COL_COUNT}" class="text-center py-4 text-muted">
+            <i class="bi bi-inbox fs-4 d-block mb-1"></i>
+            No scholarship applications match the current search/filter criteria.
+          </td>
+        </tr>
+      `;
+      return;
+    }
+
+    const htmlParts = [];
+    state.applications.forEach((app, idx) => {
+      const st = app.student || {};
+      const isExpanded = state.expandedIds.has(app.application_id);
+      const toggleBtnClass = isExpanded ? "btn-minus" : "btn-plus";
+      const toggleSymbol = isExpanded ? "&minus;" : "+";
+      const toggleTitle = isExpanded ? "Collapse student details" : "Expand student details";
+      const srNo = app.sr_no ?? idx + 1;
+
+      htmlParts.push(`
+        <tr class="student-row ${isExpanded ? "is-expanded" : ""}" data-app-id="${app.application_id}">
+          <td class="text-center">
+            <button type="button" class="btn-toggle-expand ${toggleBtnClass}" data-id="${app.application_id}" title="${toggleTitle}" aria-expanded="${isExpanded}">
+              ${toggleSymbol}
+            </button>
+          </td>
+          <td class="fw-bold text-primary text-center">${escapeHtml(srNo)}</td>
+          <td>${escapeHtml(st.location || "-")}</td>
+          <td>${escapeHtml(st.college_name)}</td>
+          <td class="fw-semibold">${escapeHtml(st.student_name)}</td>
+          <td>${escapeHtml(st.course || st.degree || "-")}</td>
+          <td>${escapeHtml(st.current_year)}</td>
+          <td>${escapeHtml(st.community || "-")}</td>
+          <td class="text-center">${escapeHtml(st.community_certificate_attached || "No")}</td>
+          <td>${escapeHtml(st.income || "-")}</td>
+          <td class="text-center">${escapeHtml(st.income_certificate_attached || "No")}</td>
+          <td class="fw-semibold text-center">${escapeHtml(app.percentage_grade || app.cgpa)}</td>
+          <td>${escapeHtml(st.bank_name || "-")}</td>
+          <td>${escapeHtml(st.bank_branch || "-")}</td>
+          <td>${escapeHtml(st.account_no || "-")}</td>
+          <td>${escapeHtml(st.ifsc_code || "-")}</td>
+          <td>${escapeHtml(st.mobile_number)}</td>
+          <td class="text-center">${statusBadgeHtml(app.application_status)}</td>
+          <td class="text-center">
+            <div class="btn-group btn-group-sm" role="group">
+              <a href="/applications/${app.application_id}" class="btn btn-outline-primary" title="View Complete Details">
+                <i class="bi bi-eye-fill"></i> View
+              </a>
+              <button type="button" class="btn btn-outline-secondary btn-edit-app" data-id="${app.application_id}" title="Edit Record">
+                <i class="bi bi-pencil-square"></i> Edit
+              </button>
+              <button type="button" class="btn btn-outline-danger btn-delete-app" data-id="${app.application_id}" data-label="${escapeHtml(st.student_name)}" title="Delete Record">
+                <i class="bi bi-trash-fill"></i> Delete
+              </button>
+            </div>
+          </td>
+        </tr>
+      `);
+
+      if (isExpanded) {
+        htmlParts.push(buildDetailRowHtml(app));
+      }
+    });
+
+    els.tableBody.innerHTML = htmlParts.join("");
+  }
+
+  function findApplication(id) {
+    return state.applications.find((a) => a.application_id === Number(id));
+  }
+
+  function openEditModal(appId) {
+    const app = findApplication(appId);
+    if (!app) return;
+    const st = app.student || {};
+
+    document.getElementById("applicationForm").reset();
+    document.getElementById("appFormErrors").classList.add("d-none");
+    document.getElementById("editApplicationId").value = app.application_id;
+    document.getElementById("applicationModalLabel").textContent = `Edit Record: ${st.student_name}`;
+
+    document.getElementById("formSrNo").value = app.sr_no ?? "";
+    document.getElementById("formStudentName").value = st.student_name || "";
+    document.getElementById("formLocation").value = st.location || "";
+    document.getElementById("formMobile").value = st.mobile_number || "";
+    document.getElementById("formCollegeName").value = st.college_name || "";
+    document.getElementById("formCourse").value = st.course || st.degree || "";
+    document.getElementById("formCurrentYear").value = st.current_year || "";
+    document.getElementById("formCgpa").value = app.percentage_grade || app.cgpa || "";
+    document.getElementById("formCommunity").value = st.community || "";
+    document.getElementById("formCommunityCert").value = st.community_certificate_attached || "";
+    document.getElementById("formIncome").value = st.income || "";
+    document.getElementById("formIncomeCert").value = st.income_certificate_attached || "";
+    document.getElementById("formBankName").value = st.bank_name || "";
+    document.getElementById("formBankBranch").value = st.bank_branch || "";
+    document.getElementById("formAccountNo").value = st.account_no || "";
+    document.getElementById("formIfscCode").value = st.ifsc_code || "";
+    document.getElementById("formDob").value = st.date_of_birth || "";
+    document.getElementById("formGender").value = st.gender || "";
+    document.getElementById("formEmail").value = st.email || "";
+    document.getElementById("formDepartment").value = st.department || "";
+    document.getElementById("formAddress").value = st.address || "";
+
+    document.getElementById("formScholarshipId").value = app.scholarship_id || "";
+    document.getElementById("formAcademicYear").value = app.academic_year || "";
+    document.getElementById("formApplicationDate").value = app.application_date || "";
+    document.getElementById("formAmount").value = app.scholarship_amount ?? "";
+    document.getElementById("formStatus").value = app.application_status || "Pending";
+    document.getElementById("formRemarks").value = app.admin_remarks || "";
+
+    modals.app.show();
+  }
+
+  function syncManualRejectVisibility() {
+    const isRejected = document.getElementById("statusSelect").value === "Rejected";
+    const group = document.getElementById("manualRejectConfirmGroup");
+    const cb = document.getElementById("manualRejectConfirmCheckbox");
+    group.classList.toggle("d-none", !isRejected);
+    if (!isRejected) cb.checked = false;
+  }
+
+  function openStatusModal(appId, forcedStatus = null) {
+    const app = findApplication(appId);
+    if (!app) return;
+    const st = app.student || {};
+    document.getElementById("statusAppId").value = app.application_id;
+    document.getElementById("statusStudentBanner").innerHTML = `
+      <strong>${escapeHtml(st.student_name)}</strong> (${escapeHtml(st.mobile_number)})
+    `;
+    document.getElementById("statusSelect").value = forcedStatus || app.application_status || "Pending";
+    document.getElementById("statusRemarks").value = app.admin_remarks || "";
+    document.getElementById("manualRejectConfirmCheckbox").checked = false;
+    syncManualRejectVisibility();
+    modals.status.show();
+  }
+
+  async function quickUpdateStatus(appId, newStatus) {
+    const app = findApplication(appId);
+    if (!app) return;
+    if (newStatus === "Rejected") {
+      openStatusModal(appId, "Rejected");
+      return;
+    }
+    try {
+      const data = await apiFetch(`/api/applications/${appId}/status`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          application_status: newStatus,
+          admin_remarks: app.admin_remarks || (newStatus === "Approved" ? "Approved by administrator." : ""),
+        }),
+      });
+      showToast(data.message, "success");
+      await fetchApplications();
+    } catch (err) {
+      showToast(err.message, "danger");
+    }
+  }
+
+  // Event Listeners
+  els.filterForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    fetchApplications();
+  });
+
+  document.getElementById("btnReset").addEventListener("click", () => {
+    els.filterForm.reset();
+    els.quickSearch.value = "";
+    fetchApplications();
+  });
+
+  let quickTimer = null;
+  els.quickSearch.addEventListener("input", () => {
+    clearTimeout(quickTimer);
+    quickTimer = setTimeout(() => fetchApplications(), 250);
+  });
+
+  document.querySelectorAll("#applicationsTable thead th.sortable").forEach((th) => {
+    th.addEventListener("click", () => {
+      const col = th.getAttribute("data-sort");
+      if (state.sortBy === col) {
+        state.sortDir = state.sortDir === "asc" ? "desc" : "asc";
+      } else {
+        state.sortBy = col;
+        state.sortDir = "asc";
+      }
+      fetchApplications();
+    });
+  });
+
+  document.getElementById("btnOpenNewStudentModal").addEventListener("click", () => {
+    document.getElementById("newStudentForm").reset();
+    document.getElementById("newStudentErrors").classList.add("d-none");
+    modals.newStudent.show();
+  });
+
+  document.getElementById("newStudentForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errBox = document.getElementById("newStudentErrors");
+    errBox.classList.add("d-none");
+    const formData = new FormData(e.target);
+    formData.set("student_mode", "new");
+
+    try {
+      const data = await apiFetch("/api/applications", {
+        method: "POST",
+        body: formData,
+      });
+      modals.newStudent.hide();
+      showToast(data.message, "success");
+      await refreshFilterDropdowns();
+      await fetchApplications();
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.classList.remove("d-none");
+    }
+  });
+
+  document.getElementById("btnOpenCsvModal").addEventListener("click", () => {
+    document.getElementById("uploadCsvForm").reset();
+    document.getElementById("csvUploadAlert").classList.add("d-none");
+    modals.csv.show();
+  });
+
+  document.getElementById("btnExportExcel").addEventListener("click", () => {
+    const qs = buildQueryParams();
+    window.location.href = `/api/applications/export-excel?${qs}`;
+  });
+
+  document.getElementById("uploadCsvForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const alertBox = document.getElementById("csvUploadAlert");
+    alertBox.classList.add("d-none");
+    const formData = new FormData(e.target);
+
+    try {
+      const data = await apiFetch("/api/applications/upload-csv", {
+        method: "POST",
+        body: formData,
+      });
+      modals.csv.hide();
+      showToast(data.message, "success");
+      await refreshFilterDropdowns();
+      await fetchApplications();
+    } catch (err) {
+      alertBox.textContent = err.message;
+      alertBox.classList.remove("d-none");
+    }
+  });
+
+  els.tableBody.addEventListener("click", (e) => {
+    const toggleBtn = e.target.closest(".btn-toggle-expand");
+    if (toggleBtn) {
+      const id = Number(toggleBtn.getAttribute("data-id"));
+      if (state.expandedIds.has(id)) {
+        state.expandedIds.delete(id);
+      } else {
+        state.expandedIds.add(id);
+      }
+      renderTable();
+      return;
+    }
+
+    const editBtn = e.target.closest(".btn-edit-app");
+    if (editBtn) {
+      openEditModal(editBtn.getAttribute("data-id"));
+      return;
+    }
+
+    const deleteBtn = e.target.closest(".btn-delete-app");
+    if (deleteBtn) {
+      state.deleteTargetId = deleteBtn.getAttribute("data-id");
+      const label = deleteBtn.getAttribute("data-label");
+      document.getElementById("deleteConfirmText").textContent =
+        `Are you sure you want to permanently delete the application record for ${label} and its uploaded documents?`;
+      modals.deleteConfirm.show();
+      return;
+    }
+
+    const statusModalBtn = e.target.closest(".btn-open-status");
+    if (statusModalBtn) {
+      openStatusModal(statusModalBtn.getAttribute("data-id"));
+      return;
+    }
+
+    const quickStatusBtn = e.target.closest(".btn-quick-status");
+    if (quickStatusBtn) {
+      quickUpdateStatus(
+        quickStatusBtn.getAttribute("data-id"),
+        quickStatusBtn.getAttribute("data-status")
+      );
+      return;
+    }
+
+    const uploadBtn = e.target.closest(".btn-open-upload");
+    if (uploadBtn) {
+      document.getElementById("uploadDocForm").reset();
+      document.getElementById("uploadDocAppId").value = uploadBtn.getAttribute("data-id");
+      modals.uploadDoc.show();
+      return;
+    }
+
+    const viewDocBtn = e.target.closest(".btn-view-doc");
+    if (viewDocBtn) {
+      const docId = viewDocBtn.getAttribute("data-doc-id");
+      const docName = viewDocBtn.getAttribute("data-doc-name");
+      document.getElementById("docPreviewTitle").textContent = docName || "Document Preview";
+      document.getElementById("docPreviewFrame").src = `/documents/${docId}/view`;
+      document.getElementById("docPreviewDownloadBtn").href = `/documents/${docId}/download`;
+      modals.docPreview.show();
+    }
+  });
+
+  document.getElementById("applicationForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errBox = document.getElementById("appFormErrors");
+    errBox.classList.add("d-none");
+
+    const editId = document.getElementById("editApplicationId").value;
+    if (!editId) return;
+    const formData = new FormData(e.target);
+
+    if (formData.get("application_status") === "Rejected") {
+      const existingApp = findApplication(editId);
+      if (!existingApp || existingApp.application_status !== "Rejected") {
+        if (!confirm("Manual permission required: confirm rejecting this application?")) {
+          return;
+        }
+      }
+      formData.set("manual_reject_confirmed", "true");
+    }
+
+    try {
+      const data = await apiFetch(`/api/applications/${editId}`, {
+        method: "PUT",
+        body: formData,
+      });
+      modals.app.hide();
+      showToast(data.message, "success");
+      await refreshFilterDropdowns();
+      await fetchApplications();
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.classList.remove("d-none");
+    }
+  });
+
+  document.getElementById("statusSelect").addEventListener("change", syncManualRejectVisibility);
+
+  document.getElementById("statusForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const appId = document.getElementById("statusAppId").value;
+    const status = document.getElementById("statusSelect").value;
+    const remarks = document.getElementById("statusRemarks").value.trim();
+    const manualRejectConfirmed = document.getElementById("manualRejectConfirmCheckbox").checked;
+
+    if (status === "Rejected" && !manualRejectConfirmed) {
+      showToast("Manual permission is required: please check the confirmation box to reject.", "warning");
+      return;
+    }
+
+    try {
+      const data = await apiFetch(`/api/applications/${appId}/status`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          application_status: status,
+          admin_remarks: remarks,
+          manual_reject_confirmed: manualRejectConfirmed,
+        }),
+      });
+      modals.status.hide();
+      showToast(data.message, "success");
+      await fetchApplications();
+    } catch (err) {
+      showToast(err.message, "danger");
+    }
+  });
+
+  document.getElementById("uploadDocForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const appId = document.getElementById("uploadDocAppId").value;
+    const formData = new FormData(e.target);
+
+    try {
+      const data = await apiFetch(`/api/applications/${appId}/documents`, {
+        method: "POST",
+        body: formData,
+      });
+      modals.uploadDoc.hide();
+      showToast(data.message, "success");
+      await fetchApplications();
+    } catch (err) {
+      showToast(err.message, "danger");
+    }
+  });
+
+  document.getElementById("btnConfirmDelete").addEventListener("click", async () => {
+    if (!state.deleteTargetId) return;
+    try {
+      const data = await apiFetch(`/api/applications/${state.deleteTargetId}`, {
+        method: "DELETE",
+      });
+      state.expandedIds.delete(Number(state.deleteTargetId));
+      state.deleteTargetId = null;
+      modals.deleteConfirm.hide();
+      showToast(data.message, "success");
+      await fetchApplications();
+    } catch (err) {
+      showToast(err.message, "danger");
+    }
+  });
+
+  document.getElementById("docPreviewModal").addEventListener("hidden.bs.modal", () => {
+    document.getElementById("docPreviewFrame").src = "";
+  });
+
+  // Initial load
+  fetchApplications();
+})();

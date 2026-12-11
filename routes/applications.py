@@ -1,0 +1,923 @@
+import csv
+import io
+import os
+import re
+from datetime import date
+
+from flask import Blueprint, Response, current_app, jsonify, render_template, request, send_file
+from flask_login import login_required
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font, PatternFill
+from sqlalchemy import asc, desc, or_
+
+from models import Application, Document, Scholarship, Student, db
+from routes.helpers import (
+    ALLOWED_STATUSES,
+    EXCEL_COLUMNS,
+    delete_upload_file,
+    get_dashboard_statistics,
+    has_missing_certificate,
+    is_truthy_flag,
+    safe_resolve_upload,
+    save_uploaded_file,
+    validate_application_data,
+    validate_student_data,
+)
+
+applications_bp = Blueprint("applications", __name__)
+
+NAMED_DOC_FIELDS = [
+    ("doc_aadhaar", "Aadhaar Document"),
+    ("doc_income", "Income Certificate"),
+    ("doc_community", "Community Certificate"),
+    ("doc_bonafide", "Bonafide Certificate"),
+    ("doc_marksheet", "Marksheet"),
+    ("doc_other", "Other Supporting Document"),
+]
+
+
+def _save_application_documents(application: Application) -> tuple[list[Document], str | None]:
+    """Process any uploaded documents attached to the current multipart request."""
+    saved_docs: list[Document] = []
+    allowed_exts = current_app.config["ALLOWED_DOCUMENT_EXTENSIONS"]
+
+    # 1. Fixed category slots (e.g., doc_aadhaar, doc_income, ...)
+    for field_name, doc_label in NAMED_DOC_FIELDS:
+        file_obj = request.files.get(field_name)
+        if file_obj and file_obj.filename:
+            rel_path, err = save_uploaded_file(
+                file_obj,
+                "documents",
+                f"app{application.application_id}",
+                allowed_exts,
+            )
+            if err:
+                return saved_docs, err
+            doc = Document(
+                application_id=application.application_id,
+                document_name=doc_label,
+                document_path=rel_path,
+            )
+            db.session.add(doc)
+            saved_docs.append(doc)
+
+    # 2. Generic dynamic uploads (document_files[] + document_names[])
+    extra_files = request.files.getlist("document_files")
+    extra_names = request.form.getlist("document_names")
+    for idx, file_obj in enumerate(extra_files):
+        if file_obj and file_obj.filename:
+            doc_label = (
+                extra_names[idx].strip()
+                if idx < len(extra_names) and extra_names[idx].strip()
+                else "Supporting Document"
+            )
+            rel_path, err = save_uploaded_file(
+                file_obj,
+                "documents",
+                f"app{application.application_id}",
+                allowed_exts,
+            )
+            if err:
+                return saved_docs, err
+            doc = Document(
+                application_id=application.application_id,
+                document_name=doc_label[:120],
+                document_path=rel_path,
+            )
+            db.session.add(doc)
+            saved_docs.append(doc)
+
+    return saved_docs, None
+
+
+@applications_bp.route("/applications/<int:application_id>")
+@login_required
+def application_detail_page(application_id: int):
+    application = db.get_or_404(Application, application_id)
+    student = application.student
+    applications = (
+        Application.query.filter_by(student_id=student.student_id)
+        .order_by(Application.application_date.desc())
+        .all()
+    )
+    scholarships = Scholarship.query.order_by(Scholarship.scholarship_name.asc()).all()
+    return render_template(
+        "student_details.html",
+        student=student,
+        applications=applications,
+        focused_application=application,
+        scholarships=scholarships,
+    )
+
+
+def _query_filtered_applications(args):
+    """Build filtered and sorted Application query from request arguments."""
+    student_name = (args.get("student_name") or "").strip()
+    account_no = (args.get("account_no") or "").strip()
+    mobile_number = (args.get("mobile_number") or "").strip()
+    college_name = (args.get("college_name") or "").strip()
+    scholarship_filter = (args.get("scholarship") or "").strip()
+    department = (args.get("department") or "").strip()
+    location = (args.get("location") or "").strip()
+    academic_year = (args.get("academic_year") or "").strip()
+    status = (args.get("status") or "").strip()
+    quick_search = (args.get("quick_search") or "").strip()
+
+    sort_by = (args.get("sort_by") or "sr_no").strip()
+    sort_dir = (args.get("sort_dir") or "asc").strip().lower()
+
+    query = Application.query.join(Student, Application.student_id == Student.student_id).join(
+        Scholarship, Application.scholarship_id == Scholarship.scholarship_id
+    )
+
+    if student_name:
+        query = query.filter(Student.student_name.ilike(f"%{student_name}%"))
+
+    if account_no:
+        query = query.filter(Student.account_no.ilike(f"%{account_no}%"))
+
+    if mobile_number:
+        query = query.filter(Student.mobile_number.ilike(f"%{mobile_number}%"))
+
+    if college_name:
+        query = query.filter(Student.college_name.ilike(f"%{college_name}%"))
+
+    if scholarship_filter:
+        if scholarship_filter.isdigit():
+            query = query.filter(Application.scholarship_id == int(scholarship_filter))
+        else:
+            query = query.filter(Scholarship.scholarship_name == scholarship_filter)
+
+    if department:
+        query = query.filter(
+            or_(Student.department == department, Student.course == department)
+        )
+
+    if location:
+        query = query.filter(Student.location == location)
+
+    if academic_year:
+        query = query.filter(Application.academic_year == academic_year)
+
+    if status:
+        query = query.filter(Application.application_status == status)
+
+    if quick_search:
+        q_pattern = f"%{quick_search}%"
+        filters = [
+            Student.student_name.ilike(q_pattern),
+            Student.location.ilike(q_pattern),
+            Student.college_name.ilike(q_pattern),
+            Student.course.ilike(q_pattern),
+            Student.current_year.ilike(q_pattern),
+            Student.community.ilike(q_pattern),
+            Student.bank_name.ilike(q_pattern),
+            Student.bank_branch.ilike(q_pattern),
+            Student.account_no.ilike(q_pattern),
+            Student.ifsc_code.ilike(q_pattern),
+            Student.mobile_number.ilike(q_pattern),
+            Student.department.ilike(q_pattern),
+            Scholarship.scholarship_name.ilike(q_pattern),
+            Application.academic_year.ilike(q_pattern),
+            Application.application_status.ilike(q_pattern),
+        ]
+        if quick_search.isdigit():
+            filters.append(Application.sr_no == int(quick_search))
+        query = query.filter(or_(*filters))
+
+    sort_map = {
+        "sr_no": Application.sr_no,
+        "location": Student.location,
+        "college_name": Student.college_name,
+        "student_name": Student.student_name,
+        "course": Student.course,
+        "current_year": Student.current_year,
+        "community": Student.community,
+        "community_certificate_attached": Student.community_certificate_attached,
+        "income": Student.income,
+        "income_certificate_attached": Student.income_certificate_attached,
+        "cgpa": Application.cgpa,
+        "bank_name": Student.bank_name,
+        "bank_branch": Student.bank_branch,
+        "account_no": Student.account_no,
+        "ifsc_code": Student.ifsc_code,
+        "mobile_number": Student.mobile_number,
+        "department": Student.department,
+        "scholarship_name": Scholarship.scholarship_name,
+        "academic_year": Application.academic_year,
+        "application_status": Application.application_status,
+        "application_date": Application.application_date,
+    }
+    sort_col = sort_map.get(sort_by, Application.sr_no)
+    order_fn = asc if sort_dir == "asc" else desc
+
+    return query.order_by(order_fn(sort_col), asc(Application.application_id)).all()
+
+
+@applications_bp.route("/api/applications", methods=["GET"])
+@login_required
+def api_list_applications():
+    applications = _query_filtered_applications(request.args)
+
+    return jsonify(
+        {
+            "applications": [app_obj.to_dict() for app_obj in applications],
+            "total_filtered": len(applications),
+            "stats": get_dashboard_statistics(),
+        }
+    )
+
+
+def _normalize_header(header: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", (header or "").lower())
+
+
+HEADER_TO_FIELD = {
+    "srno": "sr_no",
+    "slno": "sr_no",
+    "sno": "sr_no",
+    "location": "location",
+    "college": "college_name",
+    "collegename": "college_name",
+    "studentname": "student_name",
+    "name": "student_name",
+    "course": "course",
+    "degree": "course",
+    "year": "current_year",
+    "currentyear": "current_year",
+    "community": "community",
+    "communitycertificateattached": "community_certificate_attached",
+    "communitycertifcateattached": "community_certificate_attached",
+    "income": "income",
+    "incomecertifcateattached": "income_certificate_attached",
+    "incomecertificateattached": "income_certificate_attached",
+    "percentagegradecgpa": "percentage_grade",
+    "percentagecgpa": "percentage_grade",
+    "cgpa": "percentage_grade",
+    "percentage": "percentage_grade",
+    "bankname": "bank_name",
+    "banklocationbranch": "bank_branch",
+    "banklocation": "bank_branch",
+    "bankbranch": "bank_branch",
+    "accountno": "account_no",
+    "accountnumber": "account_no",
+    "ifsccode": "ifsc_code",
+    "ifsc": "ifsc_code",
+    "mobilenumber": "mobile_number",
+    "mobile": "mobile_number",
+    "phone": "mobile_number",
+    "department": "department",
+    "scholarship": "scholarship_name",
+    "scholarshipname": "scholarship_name",
+    "academicyear": "academic_year",
+    "status": "application_status",
+}
+
+
+def _read_tabular_rows(file_storage) -> tuple[list[dict], str | None]:
+    """Parse an uploaded .csv or .xlsx file into a list of normalized field dicts."""
+    filename = (file_storage.filename or "").lower()
+    raw_rows: list[list] = []
+
+    if filename.endswith(".csv"):
+        raw_bytes = file_storage.read()
+        text_content = None
+        for enc in ("utf-8-sig", "utf-8", "latin-1"):
+            try:
+                text_content = raw_bytes.decode(enc)
+                break
+            except UnicodeDecodeError:
+                continue
+        if text_content is None:
+            return [], "Could not decode CSV file encoding."
+        reader = csv.reader(io.StringIO(text_content))
+        raw_rows = list(reader)
+    elif filename.endswith(".xlsx"):
+        try:
+            wb = load_workbook(filename=io.BytesIO(file_storage.read()), data_only=True)
+            ws = wb.active
+            raw_rows = [list(row) for row in ws.iter_rows(values_only=True)]
+        except Exception as exc:
+            return [], f"Invalid Excel (.xlsx) file: {exc}"
+    else:
+        return [], "Please upload a valid .csv or .xlsx file."
+
+    if not raw_rows or len(raw_rows) < 2:
+        return [], "The uploaded file must contain a header row and at least one student row."
+
+    headers = [str(cell or "").strip() for cell in raw_rows[0]]
+    mapped_keys = [HEADER_TO_FIELD.get(_normalize_header(h)) for h in headers]
+    if not any(mapped_keys):
+        return [], "No recognized column headers found in the uploaded file."
+
+    parsed_rows: list[dict] = []
+    for row_idx, values in enumerate(raw_rows[1:], start=2):
+        if not any(v is not None and str(v).strip() != "" for v in values):
+            continue
+        row_dict: dict = {"_row_num": row_idx}
+        for col_idx, field_key in enumerate(mapped_keys):
+            if field_key and col_idx < len(values):
+                val = values[col_idx]
+                row_dict[field_key] = "" if val is None else str(val).strip()
+        parsed_rows.append(row_dict)
+
+    if not parsed_rows:
+        return [], "No non-empty data rows were found in the uploaded file."
+    return parsed_rows, None
+
+
+@applications_bp.route("/api/applications/upload-csv", methods=["POST"])
+@login_required
+def api_upload_csv():
+    file_obj = request.files.get("csv_file") or request.files.get("file")
+    if not file_obj or not file_obj.filename:
+        return jsonify({"error": "Please select a CSV or Excel (.xlsx) file to upload."}), 400
+
+    rows, parse_err = _read_tabular_rows(file_obj)
+    if parse_err:
+        return jsonify({"error": parse_err}), 400
+
+    default_sch_id = request.form.get("scholarship_id")
+    default_scholarship = (
+        db.session.get(Scholarship, int(default_sch_id))
+        if default_sch_id and str(default_sch_id).isdigit()
+        else Scholarship.query.order_by(Scholarship.scholarship_id.asc()).first()
+    )
+    if not default_scholarship:
+        return jsonify({"error": "No scholarship scheme found. Please create a scholarship scheme first."}), 400
+
+    default_year = (request.form.get("academic_year") or "2025-2026").strip()
+    default_status = (request.form.get("application_status") or "Pending").strip()
+    if default_status not in ALLOWED_STATUSES:
+        default_status = "Pending"
+
+    scholarship_by_name = {
+        s.scholarship_name.strip().lower(): s for s in Scholarship.query.all()
+    }
+
+    created_count = 0
+    updated_count = 0
+    row_errors: list[str] = []
+
+    for idx, row in enumerate(rows, start=1):
+        row_num = row.get("_row_num", idx + 1)
+        if not row.get("sr_no"):
+            row["sr_no"] = str(idx)
+
+        student_cleaned, st_errs = validate_student_data(row)
+        if st_errs:
+            row_errors.append(f"Row {row_num}: {' '.join(st_errs)}")
+            continue
+
+        row_sch_name = (row.get("scholarship_name") or "").strip().lower()
+        sch = scholarship_by_name.get(row_sch_name, default_scholarship)
+        row_status = row.get("application_status")
+        effective_status = (
+            row_status if row_status in ("Pending", "Approved") else default_status
+        )
+        if effective_status == "Rejected":
+            effective_status = "Pending"
+        if has_missing_certificate(student_cleaned):
+            effective_status = "Pending"
+
+        app_payload = {
+            "sr_no": row.get("sr_no"),
+            "scholarship_id": sch.scholarship_id,
+            "academic_year": row.get("academic_year") or default_year,
+            "application_date": date.today().isoformat(),
+            "percentage_grade": row.get("percentage_grade") or "0",
+            "application_status": effective_status,
+        }
+        app_cleaned, app_errs = validate_application_data(app_payload)
+        if app_errs:
+            row_errors.append(f"Row {row_num}: {' '.join(app_errs)}")
+            continue
+
+        student = Student.query.filter_by(
+            student_name=student_cleaned["student_name"],
+            mobile_number=student_cleaned["mobile_number"],
+        ).first()
+        if student:
+            for field, val in student_cleaned.items():
+                if val is not None:
+                    setattr(student, field, val)
+        else:
+            student = Student(**student_cleaned)
+            db.session.add(student)
+            db.session.flush()
+
+        existing_app = Application.query.filter_by(
+            student_id=student.student_id,
+            scholarship_id=sch.scholarship_id,
+            academic_year=app_cleaned["academic_year"],
+        ).first()
+        if existing_app:
+            for field, val in app_cleaned.items():
+                setattr(existing_app, field, val)
+            updated_count += 1
+        else:
+            db.session.add(Application(student_id=student.student_id, **app_cleaned))
+            created_count += 1
+
+    if created_count == 0 and updated_count == 0 and row_errors:
+        db.session.rollback()
+        return jsonify({"error": row_errors[0], "errors": row_errors}), 400
+
+    db.session.commit()
+    return jsonify(
+        {
+            "message": f"CSV import complete: {created_count} added, {updated_count} updated"
+            + (f", {len(row_errors)} skipped." if row_errors else "."),
+            "created_count": created_count,
+            "updated_count": updated_count,
+            "errors": row_errors,
+            "stats": get_dashboard_statistics(),
+        }
+    )
+
+
+@applications_bp.route("/api/applications/export-excel", methods=["GET"])
+@login_required
+def export_applications_excel():
+    applications = _query_filtered_applications(request.args)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Student Scholarship Details"
+
+    header_fill = PatternFill(start_color="002F5D", end_color="002F5D", fill_type="solid")
+    header_font = Font(color="FFFFFF", bold=True)
+    ws.append(EXCEL_COLUMNS)
+    for col_idx in range(1, len(EXCEL_COLUMNS) + 1):
+        cell = ws.cell(row=1, column=col_idx)
+        cell.fill = header_fill
+        cell.font = header_font
+
+    for idx, app_obj in enumerate(applications, start=1):
+        st = app_obj.student
+        ws.append(
+            [
+                app_obj.sr_no if app_obj.sr_no is not None else idx,
+                st.location or "",
+                st.college_name or "",
+                st.student_name or "",
+                st.course or st.degree or "",
+                st.current_year or "",
+                st.community or "",
+                st.community_certificate_attached or "No",
+                st.income or "",
+                st.income_certificate_attached or "No",
+                app_obj.percentage_grade
+                or (f"{float(app_obj.cgpa):g}" if app_obj.cgpa is not None else ""),
+                st.bank_name or "",
+                st.bank_branch or "",
+                st.account_no or "",
+                st.ifsc_code or "",
+                st.mobile_number or "",
+            ]
+        )
+
+    for col in ws.columns:
+        max_len = max((len(str(c.value or "")) for c in col), default=12)
+        ws.column_dimensions[col[0].column_letter].width = min(max(max_len + 3, 12), 42)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return send_file(
+        buf,
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True,
+        download_name="student_scholarship_details.xlsx",
+    )
+
+
+@applications_bp.route("/api/applications/csv-template", methods=["GET"])
+@login_required
+def download_csv_template():
+    fmt = (request.args.get("format") or "csv").lower()
+    sample_row = [
+        1,
+        "Bengaluru",
+        "National Institute of Technology & Sciences",
+        "Aarav Sharma",
+        "B.Tech CSE",
+        "3rd Year",
+        "General",
+        "No",
+        "4,50,000",
+        "Yes",
+        "9.24",
+        "State Bank of India",
+        "Indiranagar, Bengaluru",
+        "304810294811",
+        "SBIN0003301",
+        "9845123401",
+    ]
+    if fmt == "xlsx":
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Template"
+        ws.append(EXCEL_COLUMNS)
+        ws.append(sample_row)
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        return send_file(
+            buf,
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            as_attachment=True,
+            download_name="student_scholarship_template.xlsx",
+        )
+
+    csv_buf = io.StringIO()
+    writer = csv.writer(csv_buf)
+    writer.writerow(EXCEL_COLUMNS)
+    writer.writerow(sample_row)
+    return Response(
+        csv_buf.getvalue(),
+        mimetype="text/csv",
+        headers={
+            "Content-Disposition": "attachment; filename=student_scholarship_template.csv"
+        },
+    )
+
+
+@applications_bp.route("/api/applications/<int:application_id>", methods=["GET"])
+@login_required
+def api_get_application(application_id: int):
+    application = db.get_or_404(Application, application_id)
+    return jsonify({"application": application.to_dict()})
+
+
+@applications_bp.route("/api/applications", methods=["POST"])
+@login_required
+def api_create_application():
+    payload = request.form.to_dict() if request.form else (request.get_json(silent=True) or {})
+    student_mode = (payload.get("student_mode") or "").strip().lower()
+    raw_student_id = payload.get("student_id")
+
+    student = None
+    created_new_student = False
+
+    if student_mode == "existing" or (raw_student_id and student_mode != "new"):
+        try:
+            sid = int(raw_student_id)
+        except (TypeError, ValueError):
+            return jsonify({"error": "Please select a valid student."}), 400
+        student = db.session.get(Student, sid)
+        if not student:
+            return jsonify({"error": "Selected student was not found."}), 404
+    else:
+        student_cleaned, student_errors = validate_student_data(payload)
+        if student_errors:
+            return (
+                jsonify({"error": " ".join(student_errors), "errors": student_errors}),
+                400,
+            )
+        if student_cleaned["register_number"]:
+            existing_student = Student.query.filter_by(
+                register_number=student_cleaned["register_number"]
+            ).first()
+            if existing_student:
+                return (
+                    jsonify(
+                        {
+                            "error": f"Student with register number '{student_cleaned['register_number']}' already exists. Select them from existing students instead."
+                        }
+                    ),
+                    409,
+                )
+
+        photo_path = None
+        if "photo" in request.files and request.files["photo"].filename:
+            photo_path, photo_err = save_uploaded_file(
+                request.files["photo"],
+                "photos",
+                "student",
+                current_app.config["ALLOWED_PHOTO_EXTENSIONS"],
+            )
+            if photo_err:
+                return jsonify({"error": photo_err}), 400
+
+        student = Student(**student_cleaned, photo_path=photo_path)
+        db.session.add(student)
+        db.session.flush()
+        created_new_student = True
+
+    if not payload.get("scholarship_id"):
+        default_sch = Scholarship.query.order_by(Scholarship.scholarship_id.asc()).first()
+        if default_sch:
+            payload["scholarship_id"] = str(default_sch.scholarship_id)
+    if not payload.get("academic_year"):
+        payload["academic_year"] = "2025-2026"
+
+    app_cleaned, app_errors = validate_application_data(payload)
+    if app_errors:
+        if created_new_student:
+            db.session.rollback()
+        return jsonify({"error": " ".join(app_errors), "errors": app_errors}), 400
+
+    if app_cleaned["application_status"] == "Rejected" and not is_truthy_flag(
+        payload.get("manual_reject_confirmed")
+    ):
+        app_cleaned["application_status"] = "Pending"
+
+    if has_missing_certificate(student):
+        app_cleaned["application_status"] = "Pending"
+
+    scholarship = db.session.get(Scholarship, app_cleaned["scholarship_id"])
+    if not scholarship:
+        if created_new_student:
+            db.session.rollback()
+        return jsonify({"error": "Selected scholarship scheme does not exist."}), 404
+
+    duplicate = Application.query.filter_by(
+        student_id=student.student_id,
+        scholarship_id=scholarship.scholarship_id,
+        academic_year=app_cleaned["academic_year"],
+    ).first()
+    if duplicate:
+        if created_new_student:
+            db.session.rollback()
+        return (
+            jsonify(
+                {
+                    "error": f"Duplicate application prevented: {student.student_name} has already applied for '{scholarship.scholarship_name}' in {app_cleaned['academic_year']}."
+                }
+            ),
+            409,
+        )
+
+    application = Application(student_id=student.student_id, **app_cleaned)
+    db.session.add(application)
+    db.session.flush()
+
+    saved_docs, doc_err = _save_application_documents(application)
+    if doc_err:
+        db.session.rollback()
+        for d in saved_docs:
+            delete_upload_file(d.document_path)
+        return jsonify({"error": doc_err}), 400
+
+    db.session.commit()
+    return (
+        jsonify(
+            {
+                "message": f"Application {application.formatted_application_id} created successfully.",
+                "application": application.to_dict(),
+                "stats": get_dashboard_statistics(),
+            }
+        ),
+        201,
+    )
+
+
+@applications_bp.route("/api/applications/<int:application_id>", methods=["PUT"])
+@login_required
+def api_update_application(application_id: int):
+    application = db.get_or_404(Application, application_id)
+    student = application.student
+    payload = request.form.to_dict() if request.form else (request.get_json(silent=True) or {})
+
+    # Validate and update student fields if provided in the edit payload
+    if "student_name" in payload or "mobile_number" in payload or "college_name" in payload:
+        student_cleaned, student_errors = validate_student_data(payload)
+        if student_errors:
+            return (
+                jsonify({"error": " ".join(student_errors), "errors": student_errors}),
+                400,
+            )
+        if student_cleaned["register_number"]:
+            reg_conflict = Student.query.filter(
+                Student.register_number == student_cleaned["register_number"],
+                Student.student_id != student.student_id,
+            ).first()
+            if reg_conflict:
+                return (
+                    jsonify(
+                        {
+                            "error": f"Register number '{student_cleaned['register_number']}' belongs to another student."
+                        }
+                    ),
+                    409,
+                )
+
+        if "photo" in request.files and request.files["photo"].filename:
+            new_photo, photo_err = save_uploaded_file(
+                request.files["photo"],
+                "photos",
+                "student",
+                current_app.config["ALLOWED_PHOTO_EXTENSIONS"],
+            )
+            if photo_err:
+                return jsonify({"error": photo_err}), 400
+            if student.photo_path:
+                delete_upload_file(student.photo_path)
+            student.photo_path = new_photo
+
+        for field, value in student_cleaned.items():
+            setattr(student, field, value)
+
+    if not payload.get("scholarship_id"):
+        payload["scholarship_id"] = str(application.scholarship_id)
+    if not payload.get("academic_year"):
+        payload["academic_year"] = application.academic_year
+
+    app_cleaned, app_errors = validate_application_data(payload)
+    if app_errors:
+        db.session.rollback()
+        return jsonify({"error": " ".join(app_errors), "errors": app_errors}), 400
+
+    if (
+        app_cleaned["application_status"] == "Rejected"
+        and application.application_status != "Rejected"
+        and not is_truthy_flag(payload.get("manual_reject_confirmed"))
+    ):
+        db.session.rollback()
+        return (
+            jsonify(
+                {
+                    "error": "Manual administrator permission is required to reject an application."
+                }
+            ),
+            400,
+        )
+
+    if has_missing_certificate(student) and app_cleaned["application_status"] != "Rejected":
+        app_cleaned["application_status"] = "Pending"
+
+    scholarship = db.session.get(Scholarship, app_cleaned["scholarship_id"])
+    if not scholarship:
+        db.session.rollback()
+        return jsonify({"error": "Selected scholarship scheme does not exist."}), 404
+
+    duplicate = Application.query.filter(
+        Application.student_id == student.student_id,
+        Application.scholarship_id == scholarship.scholarship_id,
+        Application.academic_year == app_cleaned["academic_year"],
+        Application.application_id != application.application_id,
+    ).first()
+    if duplicate:
+        db.session.rollback()
+        return (
+            jsonify(
+                {
+                    "error": f"Another application already exists for {student.student_name}, '{scholarship.scholarship_name}', and {app_cleaned['academic_year']}."
+                }
+            ),
+            409,
+        )
+
+    for field, value in app_cleaned.items():
+        setattr(application, field, value)
+
+    saved_docs, doc_err = _save_application_documents(application)
+    if doc_err:
+        db.session.rollback()
+        for d in saved_docs:
+            delete_upload_file(d.document_path)
+        return jsonify({"error": doc_err}), 400
+
+    db.session.commit()
+    return jsonify(
+        {
+            "message": f"Application {application.formatted_application_id} updated successfully.",
+            "application": application.to_dict(),
+            "stats": get_dashboard_statistics(),
+        }
+    )
+
+
+@applications_bp.route("/api/applications/<int:application_id>/status", methods=["PATCH"])
+@login_required
+def api_update_application_status(application_id: int):
+    application = db.get_or_404(Application, application_id)
+    payload = request.get_json(silent=True) or request.form.to_dict() or {}
+
+    status = str(payload.get("application_status", "") or "").strip()
+    if status not in ALLOWED_STATUSES:
+        return (
+            jsonify({"error": "Status must be Pending, Approved, or Rejected."}),
+            400,
+        )
+
+    if status == "Rejected" and not is_truthy_flag(
+        payload.get("manual_reject_confirmed")
+    ):
+        return (
+            jsonify(
+                {
+                    "error": "Manual administrator permission is required to reject an application."
+                }
+            ),
+            400,
+        )
+
+    remarks = str(payload.get("admin_remarks", "") or "").strip()
+    if status in ("Pending", "Rejected") and len(remarks) > 2000:
+        return jsonify({"error": "Remarks must be under 2000 characters."}), 400
+
+    application.application_status = status
+    if "admin_remarks" in payload:
+        application.admin_remarks = remarks or None
+
+    db.session.commit()
+    return jsonify(
+        {
+            "message": f"Application {application.formatted_application_id} marked as {status}.",
+            "application": application.to_dict(),
+            "stats": get_dashboard_statistics(),
+        }
+    )
+
+
+@applications_bp.route("/api/applications/<int:application_id>", methods=["DELETE"])
+@login_required
+def api_delete_application(application_id: int):
+    application = db.get_or_404(Application, application_id)
+    formatted_id = application.formatted_application_id
+
+    for doc in application.documents:
+        delete_upload_file(doc.document_path)
+
+    db.session.delete(application)
+    db.session.commit()
+    return jsonify(
+        {
+            "message": f"Application {formatted_id} deleted successfully.",
+            "stats": get_dashboard_statistics(),
+        }
+    )
+
+
+@applications_bp.route("/api/applications/<int:application_id>/documents", methods=["POST"])
+@login_required
+def api_upload_document(application_id: int):
+    application = db.get_or_404(Application, application_id)
+    file_obj = request.files.get("document_file")
+    doc_name = str(request.form.get("document_name", "") or "").strip()
+
+    if not doc_name:
+        return jsonify({"error": "Document Type / Name is required."}), 400
+    if not file_obj or not file_obj.filename:
+        return jsonify({"error": "Please choose a document file to upload."}), 400
+
+    rel_path, err = save_uploaded_file(
+        file_obj,
+        "documents",
+        f"app{application.application_id}",
+        current_app.config["ALLOWED_DOCUMENT_EXTENSIONS"],
+    )
+    if err:
+        return jsonify({"error": err}), 400
+
+    doc = Document(
+        application_id=application.application_id,
+        document_name=doc_name[:120],
+        document_path=rel_path,
+    )
+    db.session.add(doc)
+    db.session.commit()
+    return (
+        jsonify(
+            {
+                "message": f"Document '{doc.document_name}' uploaded successfully.",
+                "document": doc.to_dict(),
+            }
+        ),
+        201,
+    )
+
+
+@applications_bp.route("/documents/<int:document_id>/view")
+@login_required
+def view_document(document_id: int):
+    doc = db.get_or_404(Document, document_id)
+    abs_path = safe_resolve_upload(doc.document_path)
+    if not abs_path or not os.path.isfile(abs_path):
+        return jsonify({"error": "Document file not found on server."}), 404
+    return send_file(abs_path, as_attachment=False)
+
+
+@applications_bp.route("/documents/<int:document_id>/download")
+@login_required
+def download_document(document_id: int):
+    doc = db.get_or_404(Document, document_id)
+    abs_path = safe_resolve_upload(doc.document_path)
+    if not abs_path or not os.path.isfile(abs_path):
+        return jsonify({"error": "Document file not found on server."}), 404
+
+    ext = os.path.splitext(abs_path)[1]
+    safe_base = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in doc.document_name)
+    download_name = f"APP-{doc.application_id:04d}_{safe_base}{ext}"
+    return send_file(abs_path, as_attachment=True, download_name=download_name)
+
+
+@applications_bp.route("/api/documents/<int:document_id>", methods=["DELETE"])
+@login_required
+def api_delete_document(document_id: int):
+    doc = db.get_or_404(Document, document_id)
+    delete_upload_file(doc.document_path)
+    db.session.delete(doc)
+    db.session.commit()
+    return jsonify({"message": "Document removed successfully."})
