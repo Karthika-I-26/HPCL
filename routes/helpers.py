@@ -15,7 +15,7 @@ from models import Admin, Application, Document, Scholarship, Student, db
 EMAIL_REGEX = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 MOBILE_REGEX = re.compile(r"^[0-9+\-\s()]{7,20}$")
 ALLOWED_GENDERS = {"Male", "Female", "Other"}
-ALLOWED_STATUSES = {"Pending", "Approved", "Rejected"}
+ALLOWED_STATUSES = {"Pending", "Approved", "Rejected", "Correction Required"}
 
 
 def has_missing_certificate(student_or_dict) -> bool:
@@ -222,8 +222,10 @@ def validate_application_data(data: dict) -> tuple[dict, list[str]]:
         cleaned["scholarship_id"] = None
 
     academic_year = str(data.get("academic_year", "") or "").strip()
-    if not academic_year or len(academic_year) > 20:
-        errors.append("Academic Year is required (e.g., 2025-2026).")
+    if not academic_year:
+        errors.append("Academic Year is required (I to VI).")
+    elif academic_year not in {"I", "II", "III", "IV", "V", "VI"}:
+        errors.append("Academic Year must be I, II, III, IV, V, or VI.")
     cleaned["academic_year"] = academic_year
 
     app_date_raw = data.get("application_date") or date.today().isoformat()
@@ -266,7 +268,7 @@ def validate_application_data(data: dict) -> tuple[dict, list[str]]:
 
     status = str(data.get("application_status", "Pending") or "Pending").strip()
     if status not in ALLOWED_STATUSES:
-        errors.append("Status must be Pending, Approved, or Rejected.")
+        errors.append("Status must be Pending, Approved, Rejected, or Correction Required.")
     cleaned["application_status"] = status
 
     remarks = str(data.get("admin_remarks", "") or "").strip()
@@ -338,6 +340,12 @@ def get_dashboard_statistics() -> dict:
             func.sum(case((Application.application_status == "Approved", 1), else_=0)), 0
         ).label("approved"),
         func.coalesce(
+            func.sum(
+                case((Application.application_status == "Correction Required", 1), else_=0)
+            ),
+            0,
+        ).label("correction_required"),
+        func.coalesce(
             func.sum(case((Application.application_status == "Pending", 1), else_=0)), 0
         ).label("pending"),
         func.coalesce(
@@ -348,6 +356,7 @@ def get_dashboard_statistics() -> dict:
     return {
         "total_applications": int(row.total or 0),
         "approved_applications": int(row.approved or 0),
+        "correction_required_applications": int(row.correction_required or 0),
         "pending_applications": int(row.pending or 0),
         "rejected_applications": int(row.rejected or 0),
     }
@@ -462,6 +471,18 @@ def ensure_schema_columns() -> None:
             db.session.execute(
                 text("ALTER TABLE applications ADD COLUMN percentage_grade VARCHAR(50) NULL")
             )
+        approval_columns = {
+            "approval_remarks": "TEXT NULL",
+            "rejection_reason": "TEXT NULL",
+            "reviewed_by_admin_id": "INTEGER NULL",
+            "reviewed_by_admin_username": "VARCHAR(80) NULL",
+            "reviewed_at": "DATETIME NULL",
+        }
+        for col_name, col_def in approval_columns.items():
+            if col_name not in app_cols:
+                db.session.execute(
+                    text(f"ALTER TABLE applications ADD COLUMN {col_name} {col_def}")
+                )
         db.session.commit()
 
 
@@ -523,6 +544,34 @@ def seed_initial_data(app) -> None:
                 )
                 db.session.add(sch)
         db.session.commit()
+
+        # Remove records created by the former demo seed. This is intentionally
+        # targeted so later real records are not deleted on restart.
+        demo_register_numbers = {
+            "22CSE1042",
+            "23ECE2018",
+            "22MEC3055",
+            "24IT4011",
+            "21CIV5009",
+            "22EEE6031",
+            "23CSE1087",
+            "23MEC3090",
+        }
+        demo_students = Student.query.filter(
+            Student.register_number.in_(demo_register_numbers)
+        ).all()
+        if demo_students:
+            for demo_student in demo_students:
+                db.session.delete(demo_student)
+            db.session.commit()
+
+        documents_dir = app.config["DOCUMENT_UPLOAD_FOLDER"]
+        if os.path.isdir(documents_dir):
+            for filename in os.listdir(documents_dir):
+                if filename.startswith("sample_app"):
+                    delete_upload_file(os.path.join("documents", filename))
+
+        return
 
         sample_extra = {
             "22CSE1042": {
@@ -677,7 +726,7 @@ def seed_initial_data(app) -> None:
                 "degree": "B.Tech",
                 "current_year": "3rd Year",
                 "scholarship_name": "Merit Excellence Scholarship",
-                "academic_year": "2025-2026",
+                "academic_year": "III",
                 "application_date": date(2025, 8, 12),
                 "scholarship_amount": Decimal("50000.00"),
                 "cgpa": Decimal("9.24"),
@@ -697,7 +746,7 @@ def seed_initial_data(app) -> None:
                 "degree": "B.E.",
                 "current_year": "2nd Year",
                 "scholarship_name": "Women in Engineering Fellowship",
-                "academic_year": "2025-2026",
+                "academic_year": "II",
                 "application_date": date(2025, 8, 19),
                 "scholarship_amount": Decimal("60000.00"),
                 "cgpa": Decimal("8.95"),
@@ -717,7 +766,7 @@ def seed_initial_data(app) -> None:
                 "degree": "B.E.",
                 "current_year": "3rd Year",
                 "scholarship_name": "Post-Matric Financial Aid",
-                "academic_year": "2025-2026",
+                "academic_year": "III",
                 "application_date": date(2025, 9, 2),
                 "scholarship_amount": Decimal("35000.00"),
                 "cgpa": Decimal("8.12"),
@@ -737,7 +786,7 @@ def seed_initial_data(app) -> None:
                 "degree": "B.Tech",
                 "current_year": "1st Year",
                 "scholarship_name": "First Graduate Tuition Waiver",
-                "academic_year": "2025-2026",
+                "academic_year": "I",
                 "application_date": date(2025, 9, 10),
                 "scholarship_amount": Decimal("40000.00"),
                 "cgpa": Decimal("8.70"),
@@ -757,7 +806,7 @@ def seed_initial_data(app) -> None:
                 "degree": "B.Tech",
                 "current_year": "4th Year",
                 "scholarship_name": "Merit Excellence Scholarship",
-                "academic_year": "2025-2026",
+                "academic_year": "IV",
                 "application_date": date(2025, 8, 25),
                 "scholarship_amount": Decimal("50000.00"),
                 "cgpa": Decimal("6.85"),
@@ -777,7 +826,7 @@ def seed_initial_data(app) -> None:
                 "degree": "B.Tech",
                 "current_year": "3rd Year",
                 "scholarship_name": "STEM Innovation Grant",
-                "academic_year": "2025-2026",
+                "academic_year": "III",
                 "application_date": date(2025, 9, 15),
                 "scholarship_amount": Decimal("75000.00"),
                 "cgpa": Decimal("9.41"),
@@ -797,12 +846,12 @@ def seed_initial_data(app) -> None:
                 "degree": "B.Tech",
                 "current_year": "2nd Year",
                 "scholarship_name": "Post-Matric Financial Aid",
-                "academic_year": "2024-2025",
+                "academic_year": "II",
                 "application_date": date(2024, 9, 5),
                 "scholarship_amount": Decimal("35000.00"),
                 "cgpa": Decimal("8.38"),
                 "application_status": "Approved",
-                "admin_remarks": "Disbursed for academic year 2024-2025.",
+                "admin_remarks": "Disbursed for Academic Year II.",
             },
             {
                 "register_number": "23MEC3090",
@@ -817,7 +866,7 @@ def seed_initial_data(app) -> None:
                 "degree": "B.E.",
                 "current_year": "2nd Year",
                 "scholarship_name": "Sports & Cultural Achievers Award",
-                "academic_year": "2025-2026",
+                "academic_year": "II",
                 "application_date": date(2025, 9, 18),
                 "scholarship_amount": Decimal("25000.00"),
                 "cgpa": Decimal("7.90"),

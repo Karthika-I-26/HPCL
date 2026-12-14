@@ -75,6 +75,9 @@ window.SSMS = (function () {
     if (status === "Rejected") {
       return '<span class="status-badge status-rejected"><i class="bi bi-x-circle-fill"></i> Rejected</span>';
     }
+    if (status === "Correction Required") {
+      return '<span class="status-badge status-pending"><i class="bi bi-exclamation-circle-fill"></i> Correction Required</span>';
+    }
     return '<span class="status-badge status-pending"><i class="bi bi-clock-fill"></i> Pending</span>';
   }
 

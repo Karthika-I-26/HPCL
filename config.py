@@ -36,6 +36,7 @@ class Config:
     UPLOAD_FOLDER = os.path.join(BASE_DIR, "uploads")
     PHOTO_UPLOAD_FOLDER = os.path.join(UPLOAD_FOLDER, "photos")
     DOCUMENT_UPLOAD_FOLDER = os.path.join(UPLOAD_FOLDER, "documents")
+    REPORTS_FOLDER = os.path.join(BASE_DIR, "instance", "reports")
     MAX_CONTENT_LENGTH = 10 * 1024 * 1024  # 10 MB max upload
 
     ALLOWED_DOCUMENT_EXTENSIONS = {"pdf", "png", "jpg", "jpeg"}

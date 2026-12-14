@@ -2,15 +2,17 @@ import csv
 import io
 import os
 import re
-from datetime import date
+import uuid
+from datetime import date, datetime, timezone
 
-from flask import Blueprint, Response, current_app, jsonify, render_template, request, send_file
-from flask_login import login_required
+from flask import Blueprint, Response, current_app, jsonify, render_template, request, send_file, session
+from flask_login import current_user, login_required
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
 from sqlalchemy import asc, desc, or_
+from sqlalchemy.exc import SQLAlchemyError
 
-from models import Application, Document, Scholarship, Student, db
+from models import Admin, Application, Document, ExportReport, Scholarship, Student, db
 from routes.helpers import (
     ALLOWED_STATUSES,
     EXCEL_COLUMNS,
@@ -23,6 +25,7 @@ from routes.helpers import (
     validate_application_data,
     validate_student_data,
 )
+from models.verification_history import add_student_correction_history
 
 applications_bp = Blueprint("applications", __name__)
 
@@ -116,6 +119,9 @@ def _query_filtered_applications(args):
     account_no = (args.get("account_no") or "").strip()
     mobile_number = (args.get("mobile_number") or "").strip()
     college_name = (args.get("college_name") or "").strip()
+    course = (args.get("course") or "").strip()
+    current_year = (args.get("current_year") or "").strip()
+    community = (args.get("community") or "").strip()
     scholarship_filter = (args.get("scholarship") or "").strip()
     department = (args.get("department") or "").strip()
     location = (args.get("location") or "").strip()
@@ -141,6 +147,15 @@ def _query_filtered_applications(args):
 
     if college_name:
         query = query.filter(Student.college_name.ilike(f"%{college_name}%"))
+
+    if course:
+        query = query.filter(Student.course.ilike(f"%{course}%"))
+
+    if current_year:
+        query = query.filter(Student.current_year.ilike(f"%{current_year}%"))
+
+    if community:
+        query = query.filter(Student.community.ilike(f"%{community}%"))
 
     if scholarship_filter:
         if scholarship_filter.isdigit():
@@ -224,6 +239,50 @@ def api_list_applications():
             "applications": [app_obj.to_dict() for app_obj in applications],
             "total_filtered": len(applications),
             "stats": get_dashboard_statistics(),
+        }
+    )
+
+
+@applications_bp.route(
+    "/api/applications/<int:application_id>/approval", methods=["PATCH"]
+)
+@login_required
+def api_decide_application_approval(application_id: int):
+    if not isinstance(current_user._get_current_object(), Admin):
+        return jsonify({"error": "Administrator access required."}), 403
+
+    application = db.get_or_404(Application, application_id)
+    payload = request.get_json(silent=True) or request.form.to_dict() or {}
+    action = str(payload.get("action") or "").strip()
+    approval_remarks = str(payload.get("admin_remarks") or "").strip()
+    rejection_reason = str(payload.get("rejection_reason") or "").strip()
+
+    status_by_action = {
+        "approve": "Approved",
+        "reject": "Rejected",
+        "request_correction": "Correction Required",
+    }
+    if action not in status_by_action:
+        return jsonify({"error": "Choose approve, reject, or request_correction."}), 400
+    if len(approval_remarks) > 2000 or len(rejection_reason) > 2000:
+        return jsonify({"error": "Approval remarks and rejection reason must be under 2000 characters."}), 400
+
+    application.application_status = status_by_action[action]
+    application.approval_remarks = approval_remarks or None
+    application.rejection_reason = rejection_reason or None
+    if action == "reject":
+        application.admin_remarks = rejection_reason or None
+    elif action == "request_correction":
+        application.admin_remarks = approval_remarks or None
+    application.reviewed_by_admin_id = current_user.admin_id
+    application.reviewed_by_admin_username = current_user.username
+    application.reviewed_at = datetime.now(timezone.utc)
+    db.session.commit()
+
+    return jsonify(
+        {
+            "message": f"{application.formatted_application_id} marked as {application.application_status}.",
+            "application": application.to_dict(),
         }
     )
 
@@ -346,7 +405,7 @@ def api_upload_csv():
     if not default_scholarship:
         return jsonify({"error": "No scholarship scheme found. Please create a scholarship scheme first."}), 400
 
-    default_year = (request.form.get("academic_year") or "2025-2026").strip()
+    default_year = (request.form.get("academic_year") or "I").strip()
     default_status = (request.form.get("application_status") or "Pending").strip()
     if default_status not in ALLOWED_STATUSES:
         default_status = "Pending"
@@ -357,6 +416,7 @@ def api_upload_csv():
 
     created_count = 0
     updated_count = 0
+    imported_application_ids: list[int] = []
     row_errors: list[str] = []
 
     for idx, row in enumerate(rows, start=1):
@@ -415,8 +475,12 @@ def api_upload_csv():
             for field, val in app_cleaned.items():
                 setattr(existing_app, field, val)
             updated_count += 1
+            imported_application_ids.append(existing_app.application_id)
         else:
-            db.session.add(Application(student_id=student.student_id, **app_cleaned))
+            application = Application(student_id=student.student_id, **app_cleaned)
+            db.session.add(application)
+            db.session.flush()
+            imported_application_ids.append(application.application_id)
             created_count += 1
 
     if created_count == 0 and updated_count == 0 and row_errors:
@@ -424,6 +488,7 @@ def api_upload_csv():
         return jsonify({"error": row_errors[0], "errors": row_errors}), 400
 
     db.session.commit()
+    session["latest_import_application_ids"] = imported_application_ids
     return jsonify(
         {
             "message": f"CSV import complete: {created_count} added, {updated_count} updated"
@@ -431,6 +496,76 @@ def api_upload_csv():
             "created_count": created_count,
             "updated_count": updated_count,
             "errors": row_errors,
+            "stats": get_dashboard_statistics(),
+        }
+    )
+
+
+@applications_bp.route("/api/applications/latest-import", methods=["GET"])
+@login_required
+def api_get_latest_import():
+    application_ids = session.get("latest_import_application_ids", [])
+    existing_count = sum(
+        1
+        for application_id in application_ids
+        if db.session.get(Application, application_id) is not None
+    )
+    return jsonify(
+        {
+            "count": existing_count,
+            "application_ids": application_ids,
+        }
+    )
+
+
+@applications_bp.route("/api/applications/latest-import", methods=["DELETE"])
+@login_required
+def api_delete_latest_import():
+    application_ids = session.get("latest_import_application_ids", [])
+    if not application_ids:
+        return jsonify({"error": "No imported records are available to delete."}), 404
+
+    deleted_count = 0
+    affected_student_ids: set[int] = set()
+
+    for application_id in application_ids:
+        application = db.session.get(Application, application_id)
+        if not application:
+            continue
+        affected_student_ids.add(application.student_id)
+        for doc in application.documents:
+            delete_upload_file(doc.document_path)
+        db.session.delete(application)
+        deleted_count += 1
+
+    db.session.flush()
+
+    deleted_students = 0
+    for student_id in affected_student_ids:
+        student = db.session.get(Student, student_id)
+        if student and not student.applications:
+            if student.photo_path:
+                delete_upload_file(student.photo_path)
+            db.session.delete(student)
+            deleted_students += 1
+
+    db.session.commit()
+    session.pop("latest_import_application_ids", None)
+
+    return jsonify(
+        {
+            "message": (
+                f"Deleted {deleted_count} imported application record"
+                f"{'' if deleted_count == 1 else 's'}"
+                + (
+                    f" and {deleted_students} unreferenced student record"
+                    f"{'' if deleted_students == 1 else 's'}."
+                    if deleted_students
+                    else "."
+                )
+            ),
+            "deleted_count": deleted_count,
+            "deleted_students": deleted_students,
             "stats": get_dashboard_statistics(),
         }
     )
@@ -483,6 +618,30 @@ def export_applications_excel():
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
+    filename = (
+        f"student_scholarship_details_{datetime.now(timezone.utc):%Y%m%d_%H%M%S}_"
+        f"{uuid.uuid4().hex[:8]}.xlsx"
+    )
+    reports_folder = current_app.config["REPORTS_FOLDER"]
+    os.makedirs(reports_folder, exist_ok=True)
+    export_path = os.path.join(reports_folder, filename)
+    with open(export_path, "wb") as export_file:
+        export_file.write(buf.getvalue())
+
+    report = ExportReport(
+        filename=filename,
+        record_count=len(applications),
+        filters=request.args.to_dict(),
+        created_by=current_user.username,
+    )
+    db.session.add(report)
+    try:
+        db.session.commit()
+    except SQLAlchemyError:
+        db.session.rollback()
+        os.remove(export_path)
+        raise
+
     return send_file(
         buf,
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -609,7 +768,7 @@ def api_create_application():
         if default_sch:
             payload["scholarship_id"] = str(default_sch.scholarship_id)
     if not payload.get("academic_year"):
-        payload["academic_year"] = "2025-2026"
+        payload["academic_year"] = "I"
 
     app_cleaned, app_errors = validate_application_data(payload)
     if app_errors:
@@ -716,6 +875,13 @@ def api_update_application(application_id: int):
             student.photo_path = new_photo
 
         for field, value in student_cleaned.items():
+            add_student_correction_history(
+                student.student_id,
+                field,
+                getattr(student, field),
+                value,
+                current_user.username,
+            )
             setattr(student, field, value)
 
     if not payload.get("scholarship_id"):
@@ -797,7 +963,7 @@ def api_update_application_status(application_id: int):
     status = str(payload.get("application_status", "") or "").strip()
     if status not in ALLOWED_STATUSES:
         return (
-            jsonify({"error": "Status must be Pending, Approved, or Rejected."}),
+            jsonify({"error": "Status must be Pending, Approved, Rejected, or Correction Required."}),
             400,
         )
 
@@ -826,6 +992,52 @@ def api_update_application_status(application_id: int):
         {
             "message": f"Application {application.formatted_application_id} marked as {status}.",
             "application": application.to_dict(),
+            "stats": get_dashboard_statistics(),
+        }
+    )
+
+
+@applications_bp.route("/api/applications/bulk", methods=["POST"])
+@login_required
+def api_bulk_applications():
+    payload = request.get_json(silent=True) or {}
+    action = str(payload.get("action") or "").strip()
+    application_ids = payload.get("application_ids") or []
+
+    if action != "delete":
+        return jsonify({"error": "Only delete is supported for bulk application actions."}), 400
+    if not isinstance(application_ids, list):
+        return jsonify({"error": "application_ids must be a list."}), 400
+
+    normalized_ids = []
+    for value in application_ids:
+        try:
+            application_id = int(value)
+        except (TypeError, ValueError):
+            continue
+        if application_id not in normalized_ids:
+            normalized_ids.append(application_id)
+
+    if not normalized_ids:
+        return jsonify({"error": "Select at least one application."}), 400
+
+    applications = (
+        Application.query.filter(Application.application_id.in_(normalized_ids)).all()
+    )
+    if not applications:
+        return jsonify({"error": "No selected applications were found."}), 404
+
+    deleted_count = 0
+    for application in applications:
+        deleted_count += 1
+        for doc in application.documents:
+            delete_upload_file(doc.document_path)
+        db.session.delete(application)
+    db.session.commit()
+    return jsonify(
+        {
+            "message": f"{deleted_count} application record{'s' if deleted_count != 1 else ''} deleted successfully.",
+            "deleted_count": deleted_count,
             "stats": get_dashboard_statistics(),
         }
     )

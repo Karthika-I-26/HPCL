@@ -1,0 +1,246 @@
+{% extends "base.html" %}
+
+{% block title %}Scholarship Reports & Exports - HPCL{% endblock %}
+
+{% block content %}
+<header class="ssms-page-header d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3">
+  <div>
+    <h1 class="ssms-page-title">
+      <i class="bi bi-file-earmark-bar-graph-fill me-2 text-primary"></i>Scholarship Reports &amp; Exports
+    </h1>
+    <p class="text-muted small mb-0">Generate grouped or certificate-status reports, filter records, and export to Excel, CSV, or Print.</p>
+  </div>
+</header>
+
+<section class="ssms-panel mb-3" aria-labelledby="report-filters-title">
+  <div class="ssms-panel-header">
+    <span id="report-filters-title"><i class="bi bi-funnel-fill me-1"></i> Report Filters</span>
+  </div>
+  <form method="get" action="{{ url_for('reports.index') }}" class="p-3 p-lg-4">
+    <div class="row g-3">
+      <div class="col-12 col-md-6 col-xl-4">
+        <label class="form-label-compact" for="reportType">Report Type</label>
+        <select class="form-select" id="reportType" name="report_type">
+          {% for key, details in report_types.items() %}
+            <option value="{{ key }}" {% if filters.report_type == key %}selected{% endif %}>{{ details[0] }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-12 col-md-6 col-xl-4">
+        <label class="form-label-compact" for="reportKeyword">Keyword Search</label>
+        <div class="input-group">
+          <span class="input-group-text bg-white"><i class="bi bi-search text-muted"></i></span>
+          <input class="form-control" id="reportKeyword" name="keyword" type="search" value="{{ filters.keyword }}" placeholder="Name, college, bank, IFSC or account number" aria-describedby="keywordHelp">
+        </div>
+        <div id="keywordHelp" class="form-text">Search includes account numbers for authenticated administrators.</div>
+      </div>
+      <div class="col-12 col-md-4 col-xl-3">
+        <label class="form-label-compact" for="reportCollege">College</label>
+        <select class="form-select" id="reportCollege" name="college">
+          <option value="">All colleges</option>
+          {% for college in colleges %}
+            <option value="{{ college }}" {% if filters.college == college %}selected{% endif %}>{{ college }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-12 col-md-4 col-xl-3">
+        <label class="form-label-compact" for="reportCourse">Course</label>
+        <select class="form-select" id="reportCourse" name="course">
+          <option value="">All courses</option>
+          {% for course in courses %}
+            <option value="{{ course }}" {% if filters.course == course %}selected{% endif %}>{{ course }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-12 col-md-4 col-xl-3">
+        <label class="form-label-compact" for="reportLocation">Location / PIN Code</label>
+        <select class="form-select" id="reportLocation" name="location">
+          <option value="">All locations</option>
+          {% for location in locations %}
+            <option value="{{ location }}" {% if filters.location == location %}selected{% endif %}>{{ location }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-12 col-xl-3 d-flex align-items-end">
+        <button type="submit" class="btn btn-ssms-blue px-4 w-100">
+          <i class="bi bi-funnel-fill me-1"></i> Apply Filters
+        </button>
+      </div>
+    </div>
+  </form>
+</section>
+
+<section class="ssms-panel mb-4" aria-labelledby="report-results-title">
+  <div class="ssms-panel-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+    <div>
+      <span id="report-results-title"><i class="bi bi-table me-1"></i> {{ report.title }}</span>
+      <span class="badge bg-light text-dark ms-2">{{ total }} matching record{{ '' if total == 1 else 's' }}</span>
+    </div>
+    <div class="d-flex flex-wrap gap-2 report-export-actions">
+      <a class="btn btn-sm btn-light text-primary" href="{{ url_for('reports.export_report', export_format='xlsx', **filters) }}">
+        <i class="bi bi-file-earmark-excel me-1"></i> Excel
+      </a>
+      <a class="btn btn-sm btn-light text-primary" href="{{ url_for('reports.export_report', export_format='csv', **filters) }}">
+        <i class="bi bi-filetype-csv me-1"></i> CSV
+      </a>
+      <button type="button" class="btn btn-sm btn-light text-primary" id="printReport">
+        <i class="bi bi-printer me-1"></i> Print
+      </button>
+    </div>
+  </div>
+  <div class="report-print-heading">
+    <h1>Scholarship Reports &amp; Exports</h1>
+    <p>{{ report.title }} — {{ total }} matching record{{ '' if total == 1 else 's' }}</p>
+  </div>
+  {% if report.groups %}
+    {% for group_name, students in report.groups %}
+      {% if report.group_label %}
+        <div class="report-group-heading">
+          <span>{{ report.group_label }}: {{ group_name }}</span>
+          {% if report.group_label.endswith("Certificate Status") %}
+            <span class="badge {% if group_name == 'Verified' %}text-bg-success{% elif group_name == 'Pending' %}text-bg-warning{% else %}text-bg-danger{% endif %}">
+              {{ students|length }} record{{ '' if students|length == 1 else 's' }}
+            </span>
+          {% else %}
+            <span class="badge bg-light text-dark">{{ students|length }} record{{ '' if students|length == 1 else 's' }}</span>
+          {% endif %}
+        </div>
+      {% endif %}
+      <div class="table-responsive">
+        <table class="table table-hover align-middle ssms-table report-table mb-0">
+          <thead>
+            <tr>
+              {% for heading in ["Sr.No.", "Student Name", "College", "Course", "Location / PIN Code", "Community", "Income Certificate", "Community Certificate", "Bank Name", "Account Number", "IFSC Code"] %}
+                <th scope="col" aria-sort="none">
+                  <button type="button" class="report-sort-button" aria-label="Sort by {{ heading }}">
+                    {{ heading }} <i class="bi bi-arrow-down-up" aria-hidden="true"></i>
+                  </button>
+                </th>
+              {% endfor %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for student in students %}
+              <tr>
+                <td>{{ report.serial_numbers[student.student_id] }}</td>
+                <td class="fw-semibold">{{ student.student_name }}</td>
+                <td>{{ student.college_name }}</td>
+                <td>{{ student.course or student.degree or "—" }}</td>
+                <td>{{ student.location or "—" }}</td>
+                <td>{{ student.community or "—" }}</td>
+                <td>
+                  {% set certificate_status = report.certificate_statuses[student.student_id]["income_certificate_attached"] %}
+                  {% if certificate_status == "Verified" %}
+                    <span class="badge text-bg-success">Verified</span>
+                  {% elif certificate_status == "Pending" %}
+                    <span class="badge text-bg-warning">Pending</span>
+                  {% else %}
+                    <span class="badge text-bg-danger">Missing</span>
+                  {% endif %}
+                </td>
+                <td>
+                  {% set certificate_status = report.certificate_statuses[student.student_id]["community_certificate_attached"] %}
+                  {% if certificate_status == "Verified" %}
+                    <span class="badge text-bg-success">Verified</span>
+                  {% elif certificate_status == "Pending" %}
+                    <span class="badge text-bg-warning">Pending</span>
+                  {% else %}
+                    <span class="badge text-bg-danger">Missing</span>
+                  {% endif %}
+                </td>
+                <td>{{ student.bank_name or "—" }}</td>
+                <td>{{ student.account_no or "—" }}</td>
+                <td>{{ student.ifsc_code or "—" }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% endfor %}
+  {% else %}
+    <div class="p-5 text-center text-muted">
+      <i class="bi bi-search fs-2 d-block mb-2"></i>
+      <strong class="d-block text-dark">No matching student records</strong>
+      Adjust the report filters and try again. Results are loaded from the student database.
+    </div>
+  {% endif %}
+</section>
+
+{% if exports %}
+  <section class="ssms-panel">
+    <div class="ssms-panel-header">
+      <span><i class="bi bi-clock-history me-1"></i> Previously Saved Excel Exports</span>
+      <span class="badge bg-light text-dark">{{ exports|length }} report{{ '' if exports|length == 1 else 's' }}</span>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead>
+          <tr><th>Export</th><th>Created</th><th>Records</th><th class="text-end">Download</th></tr>
+        </thead>
+        <tbody>
+          {% for saved_report in exports %}
+            <tr>
+              <td class="small fw-semibold">{{ saved_report.filename }}</td>
+              <td class="small">{{ saved_report.created_at.strftime("%Y-%m-%d %H:%M") }}</td>
+              <td>{{ saved_report.record_count }}</td>
+              <td class="text-end">
+                <a class="btn btn-outline-primary btn-sm" href="{{ url_for('reports.download_export', report_id=saved_report.report_id) }}">
+                  <i class="bi bi-download me-1"></i> Download
+                </a>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+{% endif %}
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  document.getElementById("printReport").addEventListener("click", () => window.print());
+
+  const reportCollator = new Intl.Collator(undefined, {
+    numeric: true,
+    sensitivity: "base",
+  });
+
+  document.querySelectorAll(".report-sort-button").forEach((button) => {
+    button.addEventListener("click", () => {
+      const table = button.closest("table");
+      const header = button.closest("th");
+      const headers = Array.from(table.querySelectorAll("thead th"));
+      const columnIndex = headers.indexOf(header);
+      const direction =
+        table.dataset.sortColumn === String(columnIndex) &&
+        table.dataset.sortDirection === "asc"
+          ? "desc"
+          : "asc";
+      const rows = Array.from(table.tBodies[0].rows);
+
+      rows.sort((left, right) => {
+        const leftValue = left.cells[columnIndex].textContent.trim().replace(/\s+/g, " ");
+        const rightValue = right.cells[columnIndex].textContent.trim().replace(/\s+/g, " ");
+        const comparison = reportCollator.compare(leftValue, rightValue);
+        return direction === "asc" ? comparison : -comparison;
+      });
+
+      rows.forEach((row) => table.tBodies[0].appendChild(row));
+      table.dataset.sortColumn = String(columnIndex);
+      table.dataset.sortDirection = direction;
+
+      headers.forEach((columnHeader) => {
+        columnHeader.setAttribute("aria-sort", "none");
+        const icon = columnHeader.querySelector(".report-sort-button i");
+        if (icon) {
+          icon.className = "bi bi-arrow-down-up";
+        }
+      });
+      header.setAttribute("aria-sort", direction === "asc" ? "ascending" : "descending");
+      const activeIcon = button.querySelector("i");
+      activeIcon.className = direction === "asc" ? "bi bi-sort-up" : "bi bi-sort-down";
+    });
+  });
+</script>
+{% endblock %}

@@ -1,0 +1,16 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Run HPCL website (SQLite preview)",
+			"type": "shell",
+			"command": "bash",
+			"args": [
+				"-lc",
+				"DATABASE_URL=sqlite:///preview.db python app.py"
+			],
+			"isBackground": true,
+			"problemMatcher": []
+		}
+	]
+}

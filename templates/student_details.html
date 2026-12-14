@@ -89,6 +89,8 @@
           <span class="status-badge status-approved"><i class="bi bi-check-circle-fill"></i> Approved</span>
         {% elif app.application_status == 'Rejected' %}
           <span class="status-badge status-rejected"><i class="bi bi-x-circle-fill"></i> Rejected</span>
+        {% elif app.application_status == 'Correction Required' %}
+          <span class="status-badge status-pending"><i class="bi bi-exclamation-circle-fill"></i> Correction Required</span>
         {% else %}
           <span class="status-badge status-pending"><i class="bi bi-clock-fill"></i> Pending</span>
         {% endif %}
@@ -117,8 +119,16 @@
                   {% endif %}
                 </span>
               </div>
-              <div class="detail-kv"><span class="detail-key">CGPA / Percentage</span><span class="detail-val">{{ app.cgpa }}</span></div>
-              <div class="detail-kv"><span class="detail-key">Application Status</span><span class="detail-val" id="statusDisplay-{{ app.application_id }}">{{ app.application_status }}</span></div>
+              <div class="detail-kv"><span class="detail-key">CGPA / Percentage</span><span class="detail-val">{{ app.percentage_grade or app.cgpa }}</span></div>
+              <div class="detail-kv">
+                <span class="detail-key">Application Status</span>
+                <span class="detail-val" id="statusDisplay-{{ app.application_id }}">
+                  {{ app.application_status }}
+                  {% if app.application_status == 'Correction Required' and (app.approval_remarks or app.admin_remarks) %}
+                    <span class="d-block small text-muted correction-status-remarks">{{ app.approval_remarks or app.admin_remarks }}</span>
+                  {% endif %}
+                </span>
+              </div>
               <div class="detail-kv"><span class="detail-key">Admin Remarks</span><span class="detail-val" id="remarksDisplay-{{ app.application_id }}">{{ app.admin_remarks or 'No remarks recorded.' }}</span></div>
 
               <!-- Quick Status & Remarks Update Form -->
@@ -130,6 +140,7 @@
                       <option value="Pending" {% if app.application_status == 'Pending' %}selected{% endif %}>Pending</option>
                       <option value="Approved" {% if app.application_status == 'Approved' %}selected{% endif %}>Approved</option>
                       <option value="Rejected" {% if app.application_status == 'Rejected' %}selected{% endif %}>Rejected</option>
+                      <option value="Correction Required" {% if app.application_status == 'Correction Required' %}selected{% endif %}>Correction Required</option>
                     </select>
                   </div>
                   <div class="col-sm-5">

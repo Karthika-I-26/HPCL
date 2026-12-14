@@ -5,7 +5,7 @@
 (function () {
   const { escapeHtml, showToast, apiFetch, statusBadgeHtml, formatCurrency } = window.SSMS;
 
-  const TABLE_COL_COUNT = 19;
+  const TABLE_COL_COUNT = 21;
 
   const state = {
     applications: [],
@@ -13,6 +13,9 @@
     sortBy: "sr_no",
     sortDir: "asc",
     deleteTargetId: null,
+    deleteImportedRecords: false,
+    bulkDeleteSelected: false,
+    selectedIds: new Set(),
   };
 
   const els = {
@@ -20,6 +23,7 @@
     resultCount: document.getElementById("resultCountBadge"),
     statTotal: document.getElementById("stat-total"),
     statApproved: document.getElementById("stat-approved"),
+    statCorrectionRequired: document.getElementById("stat-correction-required"),
     statPending: document.getElementById("stat-pending"),
     statRejected: document.getElementById("stat-rejected"),
     filterForm: document.getElementById("searchFilterForm"),
@@ -31,6 +35,7 @@
     csv: new bootstrap.Modal(document.getElementById("uploadCsvModal")),
     app: new bootstrap.Modal(document.getElementById("applicationModal")),
     status: new bootstrap.Modal(document.getElementById("statusModal")),
+    correctionRemarks: new bootstrap.Modal(document.getElementById("correctionRemarksModal")),
     uploadDoc: new bootstrap.Modal(document.getElementById("uploadDocModal")),
     docPreview: new bootstrap.Modal(document.getElementById("docPreviewModal")),
     deleteConfirm: new bootstrap.Modal(document.getElementById("deleteConfirmModal")),
@@ -48,6 +53,7 @@
     if (!stats) return;
     els.statTotal.textContent = stats.total_applications ?? 0;
     els.statApproved.textContent = stats.approved_applications ?? 0;
+    els.statCorrectionRequired.textContent = stats.correction_required_applications ?? 0;
     els.statPending.textContent = stats.pending_applications ?? 0;
     els.statRejected.textContent = stats.rejected_applications ?? 0;
   }
@@ -93,10 +99,10 @@
 
       const currentYear = yearSelect.value;
       yearSelect.innerHTML = '<option value="">All Years</option>';
-      (data.academic_years || []).forEach((y) => {
+      ["I", "II", "III", "IV", "V", "VI"].forEach((year) => {
         const opt = document.createElement("option");
-        opt.value = y;
-        opt.textContent = y;
+        opt.value = year;
+        opt.textContent = year;
         yearSelect.appendChild(opt);
       });
       yearSelect.value = currentYear;
@@ -113,6 +119,9 @@
       mobile_number: document.getElementById("filterMobileNumber").value.trim(),
       college_name: document.getElementById("filterCollegeName").value.trim(),
       location: document.getElementById("filterLocation").value,
+      course: document.getElementById("filterCourse").value.trim(),
+      current_year: document.getElementById("filterCurrentYear").value.trim(),
+      community: document.getElementById("filterCommunity").value.trim(),
       department: document.getElementById("filterDepartment").value,
       academic_year: document.getElementById("filterAcademicYear").value,
       status: document.getElementById("filterStatus").value,
@@ -144,6 +153,45 @@
       `;
       showToast(err.message, "danger");
     }
+  }
+
+  function openCorrectionRemarksModal(appId) {
+    const app = findApplication(appId);
+    if (!app) return;
+
+    document.getElementById("correctionRemarksApplicationId").value = appId;
+    document.getElementById("correctionRemarksApplicationLabel").textContent =
+      `${app.formatted_application_id} — ${app.student?.student_name || "Unknown Student"}`;
+    document.getElementById("correctionRemarks").value = app.approval_remarks || "";
+    document.getElementById("correctionRemarksError").classList.add("d-none");
+    modals.correctionRemarks.show();
+  }
+
+  async function saveApprovalAction(appId, action, remarks = "") {
+    const payload = { action };
+    if (action === "reject") payload.rejection_reason = remarks;
+    if (action === "request_correction") payload.admin_remarks = remarks;
+
+    const data = await apiFetch(`/api/applications/${appId}/approval`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (action === "request_correction") modals.correctionRemarks.hide();
+    showToast(data.message, "success");
+    await fetchApplications();
+  }
+
+  function applicationStatusHtml(app) {
+    const remarks = app.application_status === "Correction Required"
+      ? app.approval_remarks || app.admin_remarks
+      : "";
+    return `
+      <div class="d-flex flex-column align-items-center gap-1">
+        ${statusBadgeHtml(app.application_status)}
+        ${remarks ? `<span class="small text-muted correction-status-remarks">${escapeHtml(remarks)}</span>` : ""}
+      </div>
+    `;
   }
 
   function buildDocumentSectionHtml(app) {
@@ -224,15 +272,12 @@
                       <img src="${photoUrl}" alt="${escapeHtml(st.student_name)}" class="student-photo-box" onerror="this.src='/static/images/default-avatar.svg'">
                     </div>
                     <div class="flex-grow-1">
-                      <div class="detail-kv"><span class="detail-key">Full Name</span><span class="detail-val">${escapeHtml(st.student_name)}</span></div>
-                      <div class="detail-kv"><span class="detail-key">Location</span><span class="detail-val">${escapeHtml(st.location || "-")}</span></div>
+                      <div class="detail-kv"><span class="detail-key">Register Number</span><span class="detail-val">${escapeHtml(st.register_number || "-")}</span></div>
                       <div class="detail-kv"><span class="detail-key">Date of Birth</span><span class="detail-val">${escapeHtml(st.date_of_birth || "-")}</span></div>
                       <div class="detail-kv"><span class="detail-key">Gender</span><span class="detail-val">${escapeHtml(st.gender || "-")}</span></div>
-                      <div class="detail-kv"><span class="detail-key">Mobile Number</span><span class="detail-val">${escapeHtml(st.mobile_number)}</span></div>
                       <div class="detail-kv"><span class="detail-key">Email Address</span><span class="detail-val">${escapeHtml(st.email || "-")}</span></div>
-                      <div class="detail-kv"><span class="detail-key">Community</span><span class="detail-val">${escapeHtml(st.community || "-")} (Cert: ${escapeHtml(st.community_certificate_attached || "No")})</span></div>
-                      <div class="detail-kv"><span class="detail-key">Income</span><span class="detail-val">${escapeHtml(st.income || "-")} (Cert: ${escapeHtml(st.income_certificate_attached || "No")})</span></div>
                       <div class="detail-kv"><span class="detail-key">Residential Address</span><span class="detail-val">${escapeHtml(st.address || "-")}</span></div>
+                      <div class="detail-kv"><span class="detail-key">Total Applications</span><span class="detail-val">${escapeHtml(st.application_count ?? 0)}</span></div>
                     </div>
                   </div>
                 </div>
@@ -245,11 +290,7 @@
                     <span><i class="bi bi-book-half me-1"></i> B. Academic Information</span>
                   </div>
                   <div class="detail-section-body">
-                    <div class="detail-kv"><span class="detail-key">College</span><span class="detail-val fw-semibold">${escapeHtml(st.college_name)}</span></div>
-                    <div class="detail-kv"><span class="detail-key">Course</span><span class="detail-val">${escapeHtml(st.course || st.degree || "-")}</span></div>
                     <div class="detail-kv"><span class="detail-key">Department</span><span class="detail-val">${escapeHtml(st.department || "-")}</span></div>
-                    <div class="detail-kv"><span class="detail-key">Year</span><span class="detail-val">${escapeHtml(st.current_year)}</span></div>
-                    <div class="detail-kv"><span class="detail-key">Percentage / Grade (CGPA)</span><span class="detail-val fw-bold text-primary">${escapeHtml(app.percentage_grade || app.cgpa)}</span></div>
                   </div>
                 </div>
               </div>
@@ -260,21 +301,19 @@
                   <div class="detail-section-title accent-red">
                     <span><i class="bi bi-award-fill me-1"></i> C. Scholarship &amp; Bank Information</span>
                     <div class="d-flex gap-1">
-                      <button type="button" class="btn btn-success btn-sm py-0 px-2 btn-quick-status" data-id="${app.application_id}" data-status="Approved">Approve</button>
-                      <button type="button" class="btn btn-danger btn-sm py-0 px-2 btn-quick-status" data-id="${app.application_id}" data-status="Rejected">Reject</button>
+                      ${app.application_status !== "Approved" ? `<button type="button" class="btn btn-success btn-sm py-0 px-2 btn-quick-status" data-id="${app.application_id}" data-status="Approved">Approve</button>` : ""}
+                      ${app.application_status !== "Rejected" ? `<button type="button" class="btn btn-danger btn-sm py-0 px-2 btn-quick-status" data-id="${app.application_id}" data-status="Rejected">Reject</button>` : ""}
                       <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2 btn-open-status" data-id="${app.application_id}">Remarks</button>
                     </div>
                   </div>
                   <div class="detail-section-body">
+                    <div class="detail-kv"><span class="detail-key">Application ID</span><span class="detail-val fw-bold">APP-${String(app.application_id).padStart(4, "0")}</span></div>
+                    <div class="detail-kv"><span class="detail-key">Sr.No.</span><span class="detail-val">${escapeHtml(app.sr_no ?? "-")}</span></div>
                     <div class="detail-kv"><span class="detail-key">Scholarship Name</span><span class="detail-val fw-semibold">${escapeHtml(sch.scholarship_name)}</span></div>
                     <div class="detail-kv"><span class="detail-key">Academic Year</span><span class="detail-val">${escapeHtml(app.academic_year)}</span></div>
                     <div class="detail-kv"><span class="detail-key">Application Date</span><span class="detail-val">${escapeHtml(app.application_date)}</span></div>
                     <div class="detail-kv"><span class="detail-key">Scholarship Amount</span><span class="detail-val">${formatCurrency(app.scholarship_amount)}</span></div>
-                    <div class="detail-kv"><span class="detail-key">Bank Name</span><span class="detail-val">${escapeHtml(st.bank_name || "-")}</span></div>
-                    <div class="detail-kv"><span class="detail-key">Bank Location/ Branch</span><span class="detail-val">${escapeHtml(st.bank_branch || "-")}</span></div>
-                    <div class="detail-kv"><span class="detail-key">Account No.</span><span class="detail-val fw-bold">${escapeHtml(st.account_no || "-")}</span></div>
-                    <div class="detail-kv"><span class="detail-key">IFSCCode</span><span class="detail-val">${escapeHtml(st.ifsc_code || "-")}</span></div>
-                    <div class="detail-kv"><span class="detail-key">Application Status</span><span class="detail-val">${statusBadgeHtml(app.application_status)}</span></div>
+                    <div class="detail-kv"><span class="detail-key">Application Status</span><span class="detail-val">${applicationStatusHtml(app)}</span></div>
                     <div class="detail-kv"><span class="detail-key">Admin Remarks</span><span class="detail-val">${escapeHtml(app.admin_remarks || "No remarks recorded.")}</span></div>
                   </div>
                 </div>
@@ -304,8 +343,20 @@
   function renderTable() {
     const count = state.applications.length;
     els.resultCount.textContent = `${count} Record${count === 1 ? "" : "s"}`;
+    const visibleIds = state.applications.map((app) => app.application_id);
+    visibleIds.forEach((id) => {
+      if (!state.applications.some((app) => app.application_id === id)) {
+        state.selectedIds.delete(id);
+      }
+    });
+    syncBulkSelectionControls();
 
     if (count === 0) {
+      const selectAll = document.getElementById("selectAllApplications");
+      if (selectAll) {
+        selectAll.checked = false;
+        selectAll.indeterminate = false;
+      }
       els.tableBody.innerHTML = `
         <tr>
           <td colspan="${TABLE_COL_COUNT}" class="text-center py-4 text-muted">
@@ -321,35 +372,46 @@
     state.applications.forEach((app, idx) => {
       const st = app.student || {};
       const isExpanded = state.expandedIds.has(app.application_id);
-      const toggleBtnClass = isExpanded ? "btn-minus" : "btn-plus";
-      const toggleSymbol = isExpanded ? "&minus;" : "+";
       const toggleTitle = isExpanded ? "Collapse student details" : "Expand student details";
       const srNo = app.sr_no ?? idx + 1;
 
       htmlParts.push(`
         <tr class="student-row ${isExpanded ? "is-expanded" : ""}" data-app-id="${app.application_id}">
           <td class="text-center">
-            <button type="button" class="btn-toggle-expand ${toggleBtnClass}" data-id="${app.application_id}" title="${toggleTitle}" aria-expanded="${isExpanded}">
-              ${toggleSymbol}
+            <input class="form-check-input application-select" type="checkbox"
+                   value="${app.application_id}"
+                   ${state.selectedIds.has(app.application_id) ? "checked" : ""}
+                   aria-label="Select ${escapeHtml(st.student_name)}">
+          </td>
+          <td class="text-center">
+            <button type="button" class="btn btn-outline-primary btn-sm btn-toggle-expand" data-id="${app.application_id}" title="${toggleTitle}" aria-label="${toggleTitle}" aria-expanded="${isExpanded}">
+              <i class="bi ${isExpanded ? "bi-eye-slash-fill" : "bi-eye-fill"}" aria-hidden="true"></i>
             </button>
           </td>
           <td class="fw-bold text-primary text-center">${escapeHtml(srNo)}</td>
           <td>${escapeHtml(st.location || "-")}</td>
-          <td>${escapeHtml(st.college_name)}</td>
+          <td>${escapeHtml(st.college_name || "-")}</td>
           <td class="fw-semibold">${escapeHtml(st.student_name)}</td>
           <td>${escapeHtml(st.course || st.degree || "-")}</td>
-          <td>${escapeHtml(st.current_year)}</td>
+          <td>${escapeHtml(st.current_year || "-")}</td>
           <td>${escapeHtml(st.community || "-")}</td>
           <td class="text-center">${escapeHtml(st.community_certificate_attached || "No")}</td>
           <td>${escapeHtml(st.income || "-")}</td>
           <td class="text-center">${escapeHtml(st.income_certificate_attached || "No")}</td>
-          <td class="fw-semibold text-center">${escapeHtml(app.percentage_grade || app.cgpa)}</td>
+          <td class="fw-semibold text-center">${escapeHtml(app.percentage_grade || app.cgpa || "-")}</td>
           <td>${escapeHtml(st.bank_name || "-")}</td>
           <td>${escapeHtml(st.bank_branch || "-")}</td>
           <td>${escapeHtml(st.account_no || "-")}</td>
           <td>${escapeHtml(st.ifsc_code || "-")}</td>
-          <td>${escapeHtml(st.mobile_number)}</td>
-          <td class="text-center">${statusBadgeHtml(app.application_status)}</td>
+          <td>${escapeHtml(st.mobile_number || "-")}</td>
+          <td class="text-center">${applicationStatusHtml(app)}</td>
+          <td class="text-center">
+            <div class="d-flex flex-wrap justify-content-center gap-1">
+              ${app.application_status !== "Approved" ? `<button type="button" class="btn btn-success btn-sm btn-approval-action" data-id="${app.application_id}" data-action="approve">Approve</button>` : ""}
+              ${app.application_status !== "Rejected" ? `<button type="button" class="btn btn-danger btn-sm btn-approval-action" data-id="${app.application_id}" data-action="reject">Reject</button>` : ""}
+              <button type="button" class="btn btn-warning btn-sm btn-approval-action" data-id="${app.application_id}" data-action="request_correction">Request Correction</button>
+            </div>
+          </td>
           <td class="text-center">
             <div class="btn-group btn-group-sm" role="group">
               <a href="/applications/${app.application_id}" class="btn btn-outline-primary" title="View Complete Details">
@@ -372,6 +434,42 @@
     });
 
     els.tableBody.innerHTML = htmlParts.join("");
+  }
+
+  function syncBulkSelectionControls() {
+    const count = state.selectedIds.size;
+    const selectedCount = document.getElementById("selectedApplicationCount");
+    const deleteButton = document.getElementById("btnDeleteSelected");
+    const selectAll = document.getElementById("selectAllApplications");
+
+    selectedCount.textContent = `${count} selected`;
+    deleteButton.disabled = count === 0;
+
+    if (selectAll) {
+      const visibleSelectedCount = state.applications.filter((app) =>
+        state.selectedIds.has(app.application_id)
+      ).length;
+      selectAll.checked =
+        state.applications.length > 0 &&
+        visibleSelectedCount === state.applications.length;
+      selectAll.indeterminate =
+        visibleSelectedCount > 0 && visibleSelectedCount < state.applications.length;
+    }
+  }
+
+  function openBulkDeleteModal() {
+    const count = state.selectedIds.size;
+    if (count === 0) return;
+
+    state.bulkDeleteSelected = true;
+    state.deleteTargetId = null;
+    state.deleteImportedRecords = false;
+    const confirmButton = document.getElementById("btnConfirmDelete");
+    confirmButton.className = "btn btn-danger btn-sm px-3";
+    document.getElementById("deleteConfirmText").textContent =
+      `Permanently delete ${count} selected application record${count === 1 ? "" : "s"} and their uploaded documents?`;
+    confirmButton.textContent = "Delete Selected";
+    modals.deleteConfirm.show();
   }
 
   function findApplication(id) {
@@ -404,6 +502,7 @@
     document.getElementById("formBankBranch").value = st.bank_branch || "";
     document.getElementById("formAccountNo").value = st.account_no || "";
     document.getElementById("formIfscCode").value = st.ifsc_code || "";
+    document.getElementById("formRegisterNumber").value = st.register_number || "";
     document.getElementById("formDob").value = st.date_of_birth || "";
     document.getElementById("formGender").value = st.gender || "";
     document.getElementById("formEmail").value = st.email || "";
@@ -478,10 +577,57 @@
     fetchApplications();
   });
 
+  document.querySelectorAll(".stat-card[data-status]").forEach((card) => {
+    const showStatusApplications = () => {
+      els.filterForm.reset();
+      els.quickSearch.value = "";
+      document.getElementById("filterStatus").value = card.dataset.status;
+      fetchApplications();
+
+      document.getElementById("applicationsTable").scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    };
+
+    card.addEventListener("click", showStatusApplications);
+    card.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        showStatusApplications();
+      }
+    });
+  });
+
   let quickTimer = null;
   els.quickSearch.addEventListener("input", () => {
     clearTimeout(quickTimer);
     quickTimer = setTimeout(() => fetchApplications(), 250);
+  });
+
+  document.getElementById("selectAllApplications").addEventListener("change", (event) => {
+    if (event.target.checked) {
+      state.applications.forEach((app) => state.selectedIds.add(app.application_id));
+    } else {
+      state.applications.forEach((app) => state.selectedIds.delete(app.application_id));
+    }
+    renderTable();
+  });
+
+  els.tableBody.addEventListener("change", (event) => {
+    const checkbox = event.target.closest(".application-select");
+    if (!checkbox) return;
+    const applicationId = Number(checkbox.value);
+    if (checkbox.checked) {
+      state.selectedIds.add(applicationId);
+    } else {
+      state.selectedIds.delete(applicationId);
+    }
+    syncBulkSelectionControls();
+  });
+
+  document.getElementById("btnDeleteSelected").addEventListener("click", () => {
+    openBulkDeleteModal();
   });
 
   document.querySelectorAll("#applicationsTable thead th.sortable").forEach((th) => {
@@ -536,6 +682,28 @@
     window.location.href = `/api/applications/export-excel?${qs}`;
   });
 
+  async function refreshLatestImportAction() {
+    const button = document.getElementById("btnDeleteImportedRecords");
+    try {
+      const data = await apiFetch("/api/applications/latest-import");
+      button.disabled = data.count === 0;
+      button.setAttribute("data-count", String(data.count));
+    } catch (err) {
+      button.disabled = true;
+    }
+  }
+
+  document.getElementById("btnDeleteImportedRecords").addEventListener("click", (e) => {
+    const count = Number(e.currentTarget.getAttribute("data-count") || 0);
+    state.deleteTargetId = null;
+    state.bulkDeleteSelected = false;
+    state.deleteImportedRecords = true;
+    document.getElementById("deleteConfirmText").textContent =
+      `Delete all ${count} application record${count === 1 ? "" : "s"} from the most recently uploaded CSV/Excel file?`;
+    document.getElementById("btnConfirmDelete").textContent = "Delete Imported Records";
+    modals.deleteConfirm.show();
+  });
+
   document.getElementById("uploadCsvForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const alertBox = document.getElementById("csvUploadAlert");
@@ -551,13 +719,14 @@
       showToast(data.message, "success");
       await refreshFilterDropdowns();
       await fetchApplications();
+      await refreshLatestImportAction();
     } catch (err) {
       alertBox.textContent = err.message;
       alertBox.classList.remove("d-none");
     }
   });
 
-  els.tableBody.addEventListener("click", (e) => {
+  els.tableBody.addEventListener("click", async (e) => {
     const toggleBtn = e.target.closest(".btn-toggle-expand");
     if (toggleBtn) {
       const id = Number(toggleBtn.getAttribute("data-id"));
@@ -570,6 +739,25 @@
       return;
     }
 
+    const approvalActionButton = e.target.closest(".btn-approval-action");
+    if (approvalActionButton) {
+      const appId = approvalActionButton.getAttribute("data-id");
+      const action = approvalActionButton.getAttribute("data-action");
+      const app = findApplication(appId);
+      if (!app) return;
+      if (action === "request_correction") {
+        openCorrectionRemarksModal(appId);
+        return;
+      }
+      if (action === "approve" && !window.confirm(`Approve ${app.formatted_application_id}?`)) return;
+      try {
+        await saveApprovalAction(appId, action);
+      } catch (err) {
+        showToast(err.message, "danger");
+      }
+      return;
+    }
+
     const editBtn = e.target.closest(".btn-edit-app");
     if (editBtn) {
       openEditModal(editBtn.getAttribute("data-id"));
@@ -579,9 +767,12 @@
     const deleteBtn = e.target.closest(".btn-delete-app");
     if (deleteBtn) {
       state.deleteTargetId = deleteBtn.getAttribute("data-id");
+      state.bulkDeleteSelected = false;
+      state.deleteImportedRecords = false;
       const label = deleteBtn.getAttribute("data-label");
       document.getElementById("deleteConfirmText").textContent =
         `Are you sure you want to permanently delete the application record for ${label} and its uploaded documents?`;
+      document.getElementById("btnConfirmDelete").textContent = "Delete Record";
       modals.deleteConfirm.show();
       return;
     }
@@ -617,6 +808,24 @@
       document.getElementById("docPreviewFrame").src = `/documents/${docId}/view`;
       document.getElementById("docPreviewDownloadBtn").href = `/documents/${docId}/download`;
       modals.docPreview.show();
+    }
+  });
+
+  document.getElementById("correctionRemarksForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const appId = document.getElementById("correctionRemarksApplicationId").value;
+    const remarks = document.getElementById("correctionRemarks").value.trim();
+    const errorBox = document.getElementById("correctionRemarksError");
+    const submitButton = document.getElementById("btnSubmitCorrectionRemarks");
+    errorBox.classList.add("d-none");
+    submitButton.disabled = true;
+    try {
+      await saveApprovalAction(appId, "request_correction", remarks);
+    } catch (err) {
+      errorBox.textContent = err.message;
+      errorBox.classList.remove("d-none");
+    } finally {
+      submitButton.disabled = false;
     }
   });
 
@@ -705,6 +914,49 @@
   });
 
   document.getElementById("btnConfirmDelete").addEventListener("click", async () => {
+    if (state.bulkDeleteSelected) {
+      try {
+        const data = await apiFetch("/api/applications/bulk", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "delete",
+            application_ids: Array.from(state.selectedIds),
+          }),
+        });
+        state.selectedIds.clear();
+        state.bulkDeleteSelected = false;
+        modals.deleteConfirm.hide();
+        const confirmButton = document.getElementById("btnConfirmDelete");
+        confirmButton.className = "btn btn-danger btn-sm px-3";
+        confirmButton.textContent = "Delete Record";
+        showToast(data.message, "success");
+        await refreshFilterDropdowns();
+        await fetchApplications();
+      } catch (err) {
+        showToast(err.message, "danger");
+      }
+      return;
+    }
+
+    if (state.deleteImportedRecords) {
+      try {
+        const data = await apiFetch("/api/applications/latest-import", {
+          method: "DELETE",
+        });
+        state.deleteImportedRecords = false;
+        modals.deleteConfirm.hide();
+        document.getElementById("btnConfirmDelete").textContent = "Delete Record";
+        document.getElementById("btnDeleteImportedRecords").disabled = true;
+        showToast(data.message, "success");
+        await refreshFilterDropdowns();
+        await fetchApplications();
+      } catch (err) {
+        showToast(err.message, "danger");
+      }
+      return;
+    }
+
     if (!state.deleteTargetId) return;
     try {
       const data = await apiFetch(`/api/applications/${state.deleteTargetId}`, {
@@ -725,5 +977,6 @@
   });
 
   // Initial load
+  refreshLatestImportAction();
   fetchApplications();
 })();

@@ -7,7 +7,9 @@ from routes.applications import applications_bp
 from routes.auth import auth_bp
 from routes.dashboard import dashboard_bp
 from routes.helpers import get_csrf_token, seed_initial_data, validate_csrf
+from routes.reports import reports_bp
 from routes.students import students_bp
+from routes.verification import verification_bp
 
 
 def create_app(config_object=Config, init_db: bool = True) -> Flask:
@@ -17,6 +19,7 @@ def create_app(config_object=Config, init_db: bool = True) -> Flask:
 
     os.makedirs(app.config["PHOTO_UPLOAD_FOLDER"], exist_ok=True)
     os.makedirs(app.config["DOCUMENT_UPLOAD_FOLDER"], exist_ok=True)
+    os.makedirs(app.config["REPORTS_FOLDER"], exist_ok=True)
 
     db.init_app(app)
     login_manager.init_app(app)
@@ -61,6 +64,8 @@ def create_app(config_object=Config, init_db: bool = True) -> Flask:
     app.register_blueprint(dashboard_bp)
     app.register_blueprint(students_bp)
     app.register_blueprint(applications_bp)
+    app.register_blueprint(reports_bp)
+    app.register_blueprint(verification_bp)
 
     if init_db:
         with app.app_context():

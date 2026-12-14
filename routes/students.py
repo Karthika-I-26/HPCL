@@ -1,9 +1,10 @@
 import os
 from flask import Blueprint, current_app, jsonify, render_template, request, send_file
-from flask_login import login_required
+from flask_login import current_user, login_required
 from sqlalchemy import or_
 
 from models import Application, Scholarship, Student, db
+from models.verification_history import add_student_correction_history
 from routes.helpers import (
     delete_upload_file,
     safe_resolve_upload,
@@ -17,22 +18,7 @@ students_bp = Blueprint("students", __name__)
 @students_bp.route("/students")
 @login_required
 def list_students_page():
-    students = Student.query.order_by(Student.student_name.asc()).all()
-    scholarships = Scholarship.query.order_by(Scholarship.scholarship_name.asc()).all()
-    departments = [
-        row[0]
-        for row in db.session.query(Student.department)
-        .distinct()
-        .order_by(Student.department.asc())
-        .all()
-        if row[0]
-    ]
-    return render_template(
-        "students.html",
-        students=students,
-        scholarships=scholarships,
-        departments=departments,
-    )
+    return render_template("students.html")
 
 
 @students_bp.route("/students/<int:student_id>")
@@ -153,12 +139,42 @@ def api_create_student():
     )
 
 
-@students_bp.route("/api/students/<int:student_id>", methods=["PUT"])
+@students_bp.route("/api/students/<int:student_id>", methods=["PUT", "PATCH"])
 @login_required
 def api_update_student(student_id: int):
     student = db.get_or_404(Student, student_id)
     payload = request.form.to_dict() if request.form else (request.get_json(silent=True) or {})
+    patch_fields = set(payload)
+    if request.method == "PATCH":
+        payload = {
+            column.name: (
+                getattr(student, column.name).isoformat()
+                if hasattr(getattr(student, column.name), "isoformat")
+                else (getattr(student, column.name) or "")
+            )
+            for column in Student.__table__.columns
+        } | payload
     cleaned, errors = validate_student_data(payload)
+    if request.method == "PATCH":
+        field_labels = {
+            "student_name": "Student Name",
+            "college_name": "College",
+            "current_year": "Year",
+            "mobile_number": "Mobile Number",
+            "account_no": "Account Number",
+            "ifsc_code": "IFSC Code",
+            "email": "Email Address",
+            "date_of_birth": "Date of Birth",
+            "gender": "Gender",
+        }
+        errors = [
+            error
+            for error in errors
+            if any(
+                field in patch_fields and label in error
+                for field, label in field_labels.items()
+            )
+        ]
     if errors:
         return jsonify({"error": " ".join(errors), "errors": errors}), 400
 
@@ -190,7 +206,20 @@ def api_update_student(student_id: int):
             delete_upload_file(student.photo_path)
         student.photo_path = new_photo
 
-    for field, value in cleaned.items():
+    fields_to_update = (
+        cleaned.items()
+        if request.method == "PUT"
+        else ((field, cleaned[field]) for field in patch_fields if field in cleaned)
+    )
+    for field, value in fields_to_update:
+        previous_value = getattr(student, field)
+        add_student_correction_history(
+            student.student_id,
+            field,
+            previous_value,
+            value,
+            current_user.username,
+        )
         setattr(student, field, value)
 
     db.session.commit()

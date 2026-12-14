@@ -31,6 +31,16 @@
             </a>
           </li>
           <li class="nav-item">
+            <a class="nav-link {% if request.endpoint and request.endpoint.startswith('reports.') %}active{% endif %}" href="{{ url_for('reports.index') }}">
+              <i class="bi bi-bar-chart-line-fill me-1"></i> Reports
+            </a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link {% if request.endpoint and request.endpoint.startswith('verification.') %}active{% endif %}" href="{{ url_for('verification.index') }}">
+              <i class="bi bi-shield-check me-1"></i> Data Verification
+            </a>
+          </li>
+          <li class="nav-item">
             <a class="nav-link {% if request.endpoint and request.endpoint.startswith('students.') %}active{% endif %}" href="{{ url_for('students.list_students_page') }}">
               <i class="bi bi-award-fill me-1"></i> Schemes
             </a>

@@ -6,10 +6,14 @@ A full-stack web application built with **Python Flask**, **Flask-SQLAlchemy**, 
 
 - **Admin Authentication**: Secure login/logout with Werkzeug password hashing and session-based CSRF protection.
 - **Dynamic Dashboard Statistics**: Total, Approved, Pending, and Rejected application counts queried live from the database.
-- **Search & Filter Panel**: Filter by Student Name, Application ID (`APP-0001` or `1`), Register Number, Scholarship Name, Department, Academic Year, and Application Status, plus Reset and live table quick-search & column sorting.
-- **Expandable Student Details (`+` / `-`)**: Clicking the green `+` button expands a 4-section detail view directly beneath the student row (Personal Information, Academic Information, Scholarship Information, and Document Information) and switches to a red `-` collapse button.
+- **Reports & Analytics**: View current application status, scholarship, and academic-year insights, and download previously exported Excel reports with their filter and row-count details.
+- **Search & Filter Panel**: Filter student applications by name, location, college, course, year, community, mobile number, application status, and existing application attributes; includes Reset, live table quick-search, and column sorting.
+- **Student Scholarship Details**: The dashboard displays the requested student and scholarship columns. Clicking the eye icon expands additional personal, academic, application, and document details. The Schemes page is reserved for scholarship scheme management.
+- **Admin Application Approval**: Approve, Reject, and Request Correction actions are integrated into each Student Scholarship Details row and update the application status directly. Administrators can review complete applications and uploaded documents before acting; rejection reasons and correction remarks are required, and decisions are audited with reviewer and date.
 - **Application & Student Management**: Add new applications (for new or existing students), edit records, approve/reject/change status with remarks, and delete records with confirmation.
 - **Document Upload, Preview & Download**: Securely upload, view inline, download, and remove supporting documents (Aadhaar, Income Certificate, Community Certificate, Bonafide Certificate, Marksheet, etc.).
+
+Excel exports are saved for authenticated administrators under the Reports page. Export files are stored in the private `instance/reports/` directory, which is excluded from version control because it may contain student and banking information.
 
 ## Installation & Setup
 

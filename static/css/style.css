@@ -119,11 +119,17 @@ body {
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
   transition: transform 0.15s ease, box-shadow 0.15s ease;
   height: 100%;
+  cursor: pointer;
 }
 
 .stat-card:hover {
   transform: translateY(-2px);
   box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+}
+
+.stat-card:focus-visible {
+  outline: 3px solid rgba(37, 99, 235, 0.35);
+  outline-offset: 2px;
 }
 
 .stat-card-total {
@@ -132,6 +138,19 @@ body {
 
 .stat-card-approved {
   border-top: 4px solid var(--ssms-green);
+}
+
+.stat-card-correction {
+  border-top: 4px solid #7c3aed;
+}
+
+.stat-card-correction .stat-value,
+.stat-card-correction .stat-icon {
+  color: #7c3aed;
+}
+
+.stat-card-correction .stat-icon {
+  background-color: #ede9fe;
 }
 
 .stat-card-pending {
@@ -455,6 +474,230 @@ tr.detail-row > td {
   background-color: #ffffff;
 }
 
+.report-table {
+  min-width: 1050px;
+}
+
+.report-sort-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.report-sort-button:hover,
+.report-sort-button:focus-visible {
+  color: var(--ssms-blue);
+}
+
+.report-sort-button:focus-visible {
+  outline: 2px solid var(--ssms-blue);
+  outline-offset: 3px;
+}
+
+.report-group-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.65rem 1rem;
+  color: var(--ssms-blue-dark);
+  background: #eef3f9;
+  border-top: 1px solid var(--ssms-border);
+  border-bottom: 1px solid var(--ssms-border);
+  font-weight: 700;
+}
+
+.report-print-heading {
+  display: none;
+}
+
+.verification-summary-card {
+  position: relative;
+  min-height: 116px;
+  height: 100%;
+  padding: 1rem 1.1rem;
+  overflow: hidden;
+  background: #ffffff;
+  border: 1px solid var(--ssms-border);
+  border-top: 4px solid var(--ssms-blue);
+  border-radius: 6px;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
+}
+
+.verification-summary-card .stat-value {
+  position: relative;
+  z-index: 1;
+}
+
+.verification-summary-total {
+  border-top-color: var(--ssms-blue-dark);
+}
+
+.verification-summary-valid {
+  border-top-color: var(--ssms-green);
+}
+
+.verification-summary-valid .stat-value {
+  color: var(--ssms-green);
+}
+
+.verification-summary-review {
+  border-top-color: var(--ssms-red);
+}
+
+.verification-summary-review .stat-value {
+  color: var(--ssms-red);
+}
+
+.verification-summary-ifsc,
+.verification-summary-duplicates {
+  border-top-color: var(--ssms-orange);
+}
+
+.verification-summary-ifsc .stat-value,
+.verification-summary-duplicates .stat-value {
+  color: #b45309;
+}
+
+.verification-summary-income {
+  border-top-color: #7f1d3f;
+}
+
+.verification-summary-income .stat-value {
+  color: #7f1d3f;
+}
+
+.verification-summary-card .summary-icon {
+  position: absolute;
+  right: 0.9rem;
+  bottom: 0.65rem;
+  color: var(--ssms-blue-dark);
+  opacity: 0.1;
+  font-size: 2.4rem;
+}
+
+.verification-filter-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.verification-filter-button {
+  color: var(--ssms-blue-dark);
+  background: #ffffff;
+  border: 1px solid var(--ssms-border);
+  font-weight: 600;
+}
+
+.verification-filter-button:hover {
+  color: var(--ssms-blue-dark);
+  background: var(--ssms-blue-light);
+  border-color: var(--ssms-blue);
+}
+
+.verification-filter-button.active {
+  color: #ffffff;
+  background: var(--ssms-red);
+  border-color: var(--ssms-red);
+}
+
+.verification-filter-button.active .badge {
+  color: var(--ssms-red) !important;
+}
+
+.verification-table {
+  min-width: 1330px;
+}
+
+.verification-table tbody td {
+  max-width: 250px;
+}
+
+.verification-issues {
+  min-width: 250px;
+}
+
+.verification-issue-badge {
+  margin: 0.1rem;
+  color: #7c2d12;
+  background: #fff3cd;
+  border: 1px solid #f4d58d;
+  white-space: normal;
+  text-align: left;
+}
+
+.verification-actions {
+  min-width: 150px;
+}
+
+.verification-modal-header {
+  background-color: var(--ssms-blue-dark);
+  border-bottom: 3px solid var(--ssms-red);
+}
+
+.verification-visualisation-card .ssms-panel-header {
+  color: #ffffff;
+}
+
+.verification-chart-scroll {
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.verification-chart-svg {
+  display: block;
+  height: 330px;
+  max-width: none;
+}
+
+.verification-doughnut-wrap {
+  display: flex;
+  justify-content: center;
+  min-height: 260px;
+}
+
+.verification-doughnut-svg {
+  display: block;
+  width: min(100%, 260px);
+  height: auto;
+}
+
+.verification-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.75rem 1.25rem;
+  margin-top: 0.25rem;
+}
+
+.verification-chart-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--ssms-text);
+  font-size: 0.88rem;
+}
+
+.verification-chart-legend-swatch {
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 2px;
+}
+
+.verification-chart-empty {
+  fill: var(--ssms-muted);
+  font-size: 14px;
+}
+
 /* Responsive Adjustments */
 @media (max-width: 767.98px) {
   .detail-kv {
@@ -464,5 +707,62 @@ tr.detail-row > td {
 
   .stat-value {
     font-size: 1.5rem;
+  }
+}
+
+@media print {
+  body {
+    background: #ffffff;
+    color: #000000;
+    font-size: 10pt;
+  }
+
+  .ssms-navbar,
+  .ssms-page-header,
+  main > .ssms-panel form,
+  .report-export-actions,
+  .toast-container,
+  main > section:not([aria-labelledby="report-results-title"]),
+  #report-results-title + .badge {
+    display: none !important;
+  }
+
+  main {
+    padding: 0 !important;
+  }
+
+  .ssms-panel {
+    border: 0;
+    box-shadow: none;
+    overflow: visible;
+  }
+
+  .ssms-panel-header {
+    color: #000000;
+    background: #ffffff;
+    border: 0;
+    padding: 0 0 0.5rem;
+  }
+
+  .report-print-heading {
+    display: block;
+  }
+
+  .report-table {
+    min-width: 0;
+    font-size: 8pt;
+  }
+
+  .report-table th,
+  .report-table td {
+    padding: 0.25rem;
+  }
+
+  .report-group-heading {
+    break-after: avoid;
+  }
+
+  tr {
+    break-inside: avoid;
   }
 }

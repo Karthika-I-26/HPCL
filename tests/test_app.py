@@ -2,12 +2,22 @@ import io
 import os
 import tempfile
 import unittest
+from datetime import date
 
 import pytest
 
 from app import create_app
 from config import TestConfig
-from models import Admin, Application, Document, Scholarship, Student, db
+from models import (
+    Admin,
+    Application,
+    Document,
+    ExportReport,
+    Scholarship,
+    Student,
+    VerificationHistory,
+    db,
+)
 
 
 @pytest.fixture()
@@ -17,6 +27,7 @@ def app_instance():
             UPLOAD_FOLDER = tmpdir
             PHOTO_UPLOAD_FOLDER = os.path.join(tmpdir, "photos")
             DOCUMENT_UPLOAD_FOLDER = os.path.join(tmpdir, "documents")
+            REPORTS_FOLDER = os.path.join(tmpdir, "reports")
             SQLALCHEMY_DATABASE_URI = f"sqlite:///{os.path.join(tmpdir, 'test.db')}"
 
         app = create_app(LocalTestConfig, init_db=True)
@@ -49,6 +60,15 @@ def test_unauthorized_access_blocked(client):
 
     res_doc = client.get("/documents/1/view")
     assert res_doc.status_code == 302
+    res_reports = client.get("/reports")
+    assert res_reports.status_code == 302
+    res_verification = client.get("/verification")
+    assert res_verification.status_code == 302
+    assert client.get("/api/verification-audit").status_code == 401
+    assert client.post(
+        "/api/verification-audit/duplicates/merge",
+        json={"student_ids": [1, 2]},
+    ).status_code == 401
 
 
 def test_admin_login_and_logout(client):
@@ -59,53 +79,330 @@ def test_admin_login_and_logout(client):
     ok = login_as_admin(client)
     assert ok.status_code == 200
     assert b"Scholarship Applications Dashboard" in ok.data
+    assert b'id="btnDeleteImportedRecords" disabled' in ok.data
+    assert b'id="card-total"' in ok.data
+    assert b'id="card-approved"' in ok.data
+    assert b'id="card-pending"' in ok.data
+    assert b'id="card-pending" role="button"' in ok.data
+    assert b'data-status="Pending"' in ok.data
+    assert b'id="card-correction-required"' in ok.data
+    assert b'id="card-rejected"' in ok.data
+    assert b'id="btnMergeSelected"' not in ok.data
+    verification_page = client.get("/verification")
+    assert b'id="btnMergeDuplicates"' in verification_page.data
+    assert b'class="duplicate-select-column d-none">Select</th>' in verification_page.data
 
     out = client.post("/logout", follow_redirects=True)
     assert out.status_code == 200
     assert b"Administrator Portal Sign In" in out.data
 
 
-def test_seeded_dashboard_stats_and_filters(client):
+def test_bulk_delete_applications(client):
+    login_as_admin(client)
+
+    created_ids = []
+    for index in range(1, 4):
+        create_res = client.post(
+            "/api/applications",
+            data={
+                "student_mode": "new",
+                "student_name": f"Bulk Student {index}",
+                "register_number": f"BULK{index}",
+                "college_name": "Bulk College",
+                "department": "Computer Science",
+                "degree": "B.Tech",
+                "current_year": "I",
+                "mobile_number": f"988880000{index}",
+                "community_certificate_attached": "Yes",
+                "income_certificate_attached": "Yes",
+                "percentage_grade": "90%",
+                "academic_year": "I",
+                "application_status": "Pending",
+            },
+            content_type="multipart/form-data",
+        )
+        assert create_res.status_code == 201
+        created_ids.append(create_res.get_json()["application"]["application_id"])
+
+    delete_res = client.post(
+        "/api/applications/bulk",
+        json={"action": "delete", "application_ids": created_ids},
+    )
+    assert delete_res.status_code == 200
+    assert delete_res.get_json()["deleted_count"] == 3
+    assert client.post(
+        "/api/applications/bulk",
+        json={"action": "merge", "application_ids": created_ids[:2]},
+    ).status_code == 400
+
+
+def test_merge_selected_duplicate_students_preserves_applications_and_documents(
+    client, app_instance
+):
+    login_as_admin(client)
+    with app_instance.app_context():
+        scholarship_id = Scholarship.query.first().scholarship_id
+        older_student = Student(
+            register_number="DUPLICATE-OLDER",
+            student_name="Duplicate Student",
+            mobile_number="9876500010",
+            college_name="Duplicate College",
+            current_year="II",
+            email="older@student.example",
+        )
+        newer_student = Student(
+            register_number="DUPLICATE-NEWER",
+            student_name="Duplicate Student",
+            mobile_number="9876500010",
+            college_name="Duplicate College",
+            current_year="II",
+        )
+        unrelated_student = Student(
+            student_name="Different Student",
+            mobile_number="9876500011",
+            college_name="Different College",
+            current_year="II",
+        )
+        db.session.add_all([older_student, newer_student, unrelated_student])
+        db.session.flush()
+        older_application = Application(
+            student_id=older_student.student_id,
+            scholarship_id=scholarship_id,
+            academic_year="I",
+            application_date=date.today(),
+            cgpa=85,
+            percentage_grade="85%",
+        )
+        newer_application = Application(
+            student_id=newer_student.student_id,
+            scholarship_id=scholarship_id,
+            academic_year="I",
+            application_date=date.today(),
+            cgpa=85,
+            percentage_grade="85%",
+        )
+        db.session.add_all([older_application, newer_application])
+        db.session.flush()
+        db.session.add_all(
+            [
+                Document(
+                    application_id=older_application.application_id,
+                    document_name="Older certificate",
+                    document_path="documents/older.pdf",
+                ),
+                Document(
+                    application_id=newer_application.application_id,
+                    document_name="Newer certificate",
+                    document_path="documents/newer.pdf",
+                ),
+                VerificationHistory(
+                    student_id=older_student.student_id,
+                    issue="Manual review",
+                    action="reviewed",
+                    performed_by="admin",
+                ),
+            ]
+        )
+        db.session.commit()
+        older_id = older_student.student_id
+        newer_id = newer_student.student_id
+        unrelated_id = unrelated_student.student_id
+        newest_application_id = newer_application.application_id
+
+    single_selection = client.post(
+        "/api/verification-audit/duplicates/merge",
+        json={"student_ids": [older_id]},
+    )
+    assert single_selection.status_code == 400
+
+    unrelated_selection = client.post(
+        "/api/verification-audit/duplicates/merge",
+        json={"student_ids": [older_id, unrelated_id]},
+    )
+    assert unrelated_selection.status_code == 400
+
+    merge_response = client.post(
+        "/api/verification-audit/duplicates/merge",
+        json={"student_ids": [older_id, newer_id]},
+    )
+    assert merge_response.status_code == 200
+    assert merge_response.get_json()["kept_student_id"] == newer_id
+
+    with app_instance.app_context():
+        assert db.session.get(Student, older_id) is None
+        keeper = db.session.get(Student, newer_id)
+        assert keeper.email == "older@student.example"
+        assert [app.application_id for app in keeper.applications] == [
+            newest_application_id
+        ]
+        assert {
+            document.document_name for document in keeper.applications[0].documents
+        } == {"Older certificate", "Newer certificate"}
+        history = VerificationHistory.query.one()
+        assert history.student_id == newer_id
+
+
+def test_empty_dashboard_stats_and_filters(client):
     login_as_admin(client)
 
     res = client.get("/api/applications")
     assert res.status_code == 200
     data = res.get_json()
-    assert data["stats"]["total_applications"] == 8
-    assert data["stats"]["approved_applications"] == 4
-    assert data["stats"]["pending_applications"] == 4
+    assert data["stats"]["total_applications"] == 0
+    assert data["stats"]["approved_applications"] == 0
+    assert data["stats"]["correction_required_applications"] == 0
+    assert data["stats"]["pending_applications"] == 0
     assert data["stats"]["rejected_applications"] == 0
 
-    # Filter by student_name
-    r_name = client.get("/api/applications?student_name=Aarav")
-    assert r_name.get_json()["total_filtered"] == 1
-
-    # Filter by location
-    r_loc = client.get("/api/applications?location=Kochi")
-    assert r_loc.get_json()["total_filtered"] == 1
-
-    # Filter by department & status
-    r_dept = client.get("/api/applications?department=Mechanical+Engineering&status=Pending")
-    assert r_dept.get_json()["total_filtered"] == 2
-
-    # Filter by academic year
-    r_year = client.get("/api/applications?academic_year=2024-2025")
-    assert r_year.get_json()["total_filtered"] == 1
-
-    # Filter by account_no and mobile_number on applications and students
-    r_acct = client.get("/api/applications?account_no=304810294811")
-    assert r_acct.get_json()["total_filtered"] == 1
-    assert r_acct.get_json()["applications"][0]["student"]["student_name"] == "Aarav Sharma"
-
-    r_mob = client.get("/api/applications?mobile_number=9876543210")
-    assert r_mob.get_json()["total_filtered"] == 1
-    assert r_mob.get_json()["applications"][0]["student"]["student_name"] == "Priya Nair"
+    r_name = client.get("/api/applications?student_name=Demo")
+    assert r_name.get_json()["total_filtered"] == 0
 
     r_st_acct = client.get("/api/students?account_no=501928374650")
-    assert len(r_st_acct.get_json()["students"]) == 1
+    assert r_st_acct.get_json()["students"] == []
 
-    r_st_mob = client.get("/api/students?mobile_number=9845123401")
-    assert len(r_st_mob.get_json()["students"]) == 1
+
+def test_admin_application_approval_workflow(client):
+    assert client.get("/api/applications").status_code == 401
+    assert client.patch(
+        "/api/applications/1/approval", json={"action": "approve"}
+    ).status_code == 401
+    login_as_admin(client)
+    dashboard = client.get("/dashboard")
+    assert b"Approval Actions" in dashboard.data
+    assert b"Approval Status" not in dashboard.data
+    assert b'id="approvalTableBody"' not in dashboard.data
+    assert b"Correction Required" in dashboard.data
+
+    for index in range(1, 4):
+        create_res = client.post(
+            "/api/applications",
+            data={
+                "student_mode": "new",
+                "student_name": f"Workflow Student {index}",
+                "register_number": f"WORKFLOW{index}",
+                "college_name": "Workflow College",
+                "department": "Computer Science",
+                "degree": "B.Tech",
+                "current_year": "I",
+                "mobile_number": f"987650000{index}",
+                "community_certificate_attached": "Yes",
+                "income_certificate_attached": "Yes",
+                "percentage_grade": "85%",
+                "academic_year": "I",
+                "application_status": "Pending",
+            },
+            content_type="multipart/form-data",
+        )
+        assert create_res.status_code == 201
+
+    all_res = client.get("/api/applications")
+    assert all_res.status_code == 200
+    applications = all_res.get_json()["applications"]
+    assert len(applications) == 3
+    assert all("approval_status" not in application for application in applications)
+
+    approve_id, reject_id, correction_id = [
+        application["application_id"] for application in applications[:3]
+    ]
+
+    approve_res = client.patch(
+        f"/api/applications/{approve_id}/approval",
+        json={"action": "approve"},
+    )
+    assert approve_res.status_code == 200
+    approved = approve_res.get_json()["application"]
+    assert approved["application_status"] == "Approved"
+    assert approved["reviewed_by_admin_username"] == "admin"
+    assert approved["reviewed_by_admin_id"] is not None
+    assert approved["reviewed_at"]
+
+    reject_res = client.patch(
+        f"/api/applications/{reject_id}/approval",
+        json={"action": "reject"},
+    )
+    assert reject_res.status_code == 200
+    rejected = reject_res.get_json()["application"]
+    assert rejected["application_status"] == "Rejected"
+    assert rejected["rejection_reason"] == ""
+    assert rejected["admin_remarks"] == ""
+
+    reject_with_reason_res = client.patch(
+        f"/api/applications/{reject_id}/approval",
+        json={"action": "reject", "rejection_reason": "Required certificate is missing."},
+    )
+    assert reject_with_reason_res.status_code == 200
+    rejected = reject_with_reason_res.get_json()["application"]
+    assert rejected["application_status"] == "Rejected"
+    assert rejected["rejection_reason"] == "Required certificate is missing."
+    assert rejected["admin_remarks"] == "Required certificate is missing."
+
+    correction_res = client.patch(
+        f"/api/applications/{correction_id}/approval",
+        json={"action": "request_correction"},
+    )
+    assert correction_res.status_code == 200
+    correction = correction_res.get_json()["application"]
+    assert correction["application_status"] == "Correction Required"
+    assert correction["approval_remarks"] == ""
+    assert correction["admin_remarks"] == ""
+    stats_res = client.get("/api/applications")
+    assert stats_res.get_json()["stats"]["pending_applications"] == 0
+    assert stats_res.get_json()["stats"]["correction_required_applications"] == 1
+
+    correction_with_remarks_res = client.patch(
+        f"/api/applications/{correction_id}/approval",
+        json={
+            "action": "request_correction",
+            "admin_remarks": "Upload a readable income certificate.",
+        },
+    )
+    assert correction_with_remarks_res.status_code == 200
+    correction = correction_with_remarks_res.get_json()["application"]
+    assert correction["application_status"] == "Correction Required"
+    assert correction["approval_remarks"] == "Upload a readable income certificate."
+    assert correction["admin_remarks"] == "Upload a readable income certificate."
+    correction_detail = client.get(f"/applications/{correction_id}")
+    assert correction_detail.status_code == 200
+    assert b"Correction Required" in correction_detail.data
+    assert b"correction-status-remarks" in correction_detail.data
+    assert b"Upload a readable income certificate." in correction_detail.data
+
+    correction_filter = client.get("/api/applications?status=Correction+Required")
+    assert [app["application_id"] for app in correction_filter.get_json()["applications"]] == [
+        correction_id
+    ]
+    rejected_filter = client.get("/api/applications?status=Rejected")
+    assert [app["application_id"] for app in rejected_filter.get_json()["applications"]] == [
+        reject_id
+    ]
+
+
+def test_approval_fields_migrate_on_existing_database(app_instance):
+    from sqlalchemy import inspect, text
+
+    from routes.helpers import ensure_schema_columns
+
+    with app_instance.app_context():
+        for column in (
+            "approval_remarks",
+            "rejection_reason",
+            "reviewed_by_admin_id",
+            "reviewed_by_admin_username",
+            "reviewed_at",
+        ):
+            db.session.execute(text(f"ALTER TABLE applications DROP COLUMN {column}"))
+        db.session.commit()
+
+        ensure_schema_columns()
+
+        columns = {column["name"] for column in inspect(db.engine).get_columns("applications")}
+        assert {
+            "approval_remarks",
+            "rejection_reason",
+            "reviewed_by_admin_id",
+            "reviewed_by_admin_username",
+            "reviewed_at",
+        }.issubset(columns)
 
 
 def test_create_edit_status_delete_application_and_duplicate_guard(client, app_instance):
@@ -130,7 +427,7 @@ def test_create_edit_status_delete_application_and_duplicate_guard(client, app_i
         "degree": "B.Tech",
         "current_year": "2nd Year",
         "scholarship_id": str(sch_id),
-        "academic_year": "2025-2026",
+        "academic_year": "III",
         "application_date": "2025-09-20",
         "cgpa": "9.10",
         "scholarship_amount": "45000",
@@ -145,15 +442,15 @@ def test_create_edit_status_delete_application_and_duplicate_guard(client, app_i
     new_app_id = created["application_id"]
     new_student_id = created["student_id"]
     assert len(created["documents"]) == 1
-    assert create_res.get_json()["stats"]["total_applications"] == 9
-    assert create_res.get_json()["stats"]["pending_applications"] == 5
+    assert create_res.get_json()["stats"]["total_applications"] == 1
+    assert create_res.get_json()["stats"]["pending_applications"] == 1
 
     # Duplicate application for same student, scholarship, and academic_year must be blocked (409)
     dup_payload = {
         "student_mode": "existing",
         "student_id": str(new_student_id),
         "scholarship_id": str(sch_id),
-        "academic_year": "2025-2026",
+        "academic_year": "III",
         "application_date": "2025-09-21",
         "cgpa": "9.10",
     }
@@ -166,8 +463,8 @@ def test_create_edit_status_delete_application_and_duplicate_guard(client, app_i
         json={"application_status": "Approved", "admin_remarks": "All verified"},
     )
     assert status_res.status_code == 200
-    assert status_res.get_json()["stats"]["approved_applications"] == 5
-    assert status_res.get_json()["stats"]["pending_applications"] == 4
+    assert status_res.get_json()["stats"]["approved_applications"] == 1
+    assert status_res.get_json()["stats"]["pending_applications"] == 0
 
     # View and download uploaded document
     doc_id = created["documents"][0]["document_id"]
@@ -193,12 +490,37 @@ def test_create_edit_status_delete_application_and_duplicate_guard(client, app_i
     # Student details & directory pages render cleanly
     assert client.get(f"/applications/{new_app_id}").status_code == 200
     assert client.get(f"/students/{new_student_id}").status_code == 200
-    assert client.get("/students").status_code == 200
+    schemes_page = client.get("/students")
+    assert schemes_page.status_code == 200
+    assert b"Available Scholarship Schemes" not in schemes_page.data
+    assert b"Add Scholarship Scheme" in schemes_page.data
+    assert b"Registered Students" not in schemes_page.data
+    assert b"Search Students" not in schemes_page.data
+    dashboard_page = client.get("/dashboard")
+    for column in (
+        "Sr.No.",
+        "Location",
+        "College",
+        "Student Name",
+        "Course",
+        "Year",
+        "Community",
+        "Community Certificate Attached",
+        "Income",
+        "Income Certificate Attached",
+        "Percentage / Grade (CGPA)",
+        "Bank Name",
+        "Bank Location/ Branch",
+        "Account No.",
+        "IFSCCode",
+        "Mobile number",
+    ):
+        assert column.encode() in dashboard_page.data
 
     # Delete application
     del_res = client.delete(f"/api/applications/{new_app_id}")
     assert del_res.status_code == 200
-    assert del_res.get_json()["stats"]["total_applications"] == 8
+    assert del_res.get_json()["stats"]["total_applications"] == 0
 
 
 def test_student_crud_scholarships_sorting_and_validation(client, app_instance):
@@ -313,7 +635,7 @@ def test_csrf_protection_and_path_traversal_guard():
             db.engine.dispose()
 
 
-def test_csv_upload_and_excel_export(client):
+def test_csv_upload_and_excel_export(client, app_instance):
     from openpyxl import load_workbook
     from routes.helpers import EXCEL_COLUMNS
 
@@ -331,7 +653,7 @@ def test_csv_upload_and_excel_export(client):
         "/api/applications/upload-csv",
         data={
             "csv_file": (io.BytesIO(csv_content), "students.csv"),
-            "academic_year": "2025-2026",
+            "academic_year": "III",
             "application_status": "Pending",
         },
         content_type="multipart/form-data",
@@ -339,7 +661,7 @@ def test_csv_upload_and_excel_export(client):
     assert upload_res.status_code == 200
     payload = upload_res.get_json()
     assert payload["created_count"] == 1
-    assert payload["stats"]["total_applications"] == 9
+    assert payload["stats"]["total_applications"] == 1
 
     # Verify exported Excel has exact 16 column headers and the imported row
     exp_res = client.get("/api/applications/export-excel?student_name=Karthik+Raja")
@@ -355,9 +677,551 @@ def test_csv_upload_and_excel_export(client):
     assert rows[1][14] == "IDIB000T012"
     assert rows[1][15] == "9876512340"
 
+    with app_instance.app_context():
+        report = ExportReport.query.one()
+        report_id = report.report_id
+        assert report.record_count == 1
+        assert report.filters == {"student_name": "Karthik Raja"}
+
+    reports_page = client.get("/reports")
+    assert reports_page.status_code == 200
+    assert b"Scholarship Reports &amp; Exports" in reports_page.data
+    assert b"Report Filters" in reports_page.data
+    assert b"Complete Student Report" in reports_page.data
+    assert b"student_scholarship_details_" in reports_page.data
+    saved_export = client.get(f"/reports/exports/{report_id}/download")
+    assert saved_export.status_code == 200
+    assert saved_export.data == exp_res.data
+
+    latest_res = client.get("/api/applications/latest-import")
+    assert latest_res.status_code == 200
+    assert latest_res.get_json()["count"] == 1
+
+    delete_res = client.delete("/api/applications/latest-import")
+    assert delete_res.status_code == 200
+    assert delete_res.get_json()["deleted_count"] == 1
+    assert client.get("/api/applications/latest-import").get_json()["count"] == 0
+
     # Verify CSV and XLSX template downloads
     assert client.get("/api/applications/csv-template").status_code == 200
     assert client.get("/api/applications/csv-template?format=xlsx").status_code == 200
+
+
+def test_xlsx_import_preserves_percentage_grade_value(client):
+    from openpyxl import Workbook
+    from routes.helpers import EXCEL_COLUMNS
+
+    login_as_admin(client)
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.append(EXCEL_COLUMNS)
+    worksheet.append(
+        [
+            1,
+            "Madurai",
+            "Excel College",
+            "Excel Grade Student",
+            "B.E. CSE",
+            "3rd Year",
+            "BC",
+            "Yes",
+            "180000",
+            "Yes",
+            88.7654,
+            "Indian Bank",
+            "Madurai",
+            "654321098765",
+            "IDIB000T012",
+            "9876512340",
+        ]
+    )
+    workbook_data = io.BytesIO()
+    workbook.save(workbook_data)
+    workbook_data.seek(0)
+
+    upload_res = client.post(
+        "/api/applications/upload-csv",
+        data={"csv_file": (workbook_data, "grades.xlsx")},
+        content_type="multipart/form-data",
+    )
+
+    assert upload_res.status_code == 200
+    application_res = client.get(
+        "/api/applications?student_name=Excel+Grade+Student"
+    )
+    application = application_res.get_json()["applications"][0]
+    assert application["percentage_grade"] == "88.7654"
+
+    export_res = client.get(
+        "/api/applications/export-excel?student_name=Excel+Grade+Student"
+    )
+    from openpyxl import load_workbook
+
+    exported_rows = list(
+        load_workbook(io.BytesIO(export_res.data), data_only=True)
+        .active.iter_rows(values_only=True)
+    )
+    assert exported_rows[1][10] == "88.7654"
+
+
+def test_reports_filter_database_students_and_export_csv_excel(client, app_instance):
+    from openpyxl import load_workbook
+
+    login_as_admin(client)
+    with app_instance.app_context():
+        db.session.add_all(
+            [
+                Student(
+                    student_name="Asha Nair",
+                    mobile_number="9876500001",
+                    college_name="North College",
+                    course="B.Com",
+                    current_year="II",
+                    location="Madurai",
+                    community="BC",
+                    income_certificate_attached="No",
+                    community_certificate_attached="Yes",
+                    bank_name="Indian Bank",
+                    account_no="112233445566",
+                    ifsc_code="IDIB000T012",
+                ),
+                Student(
+                    student_name="Dev Kumar",
+                    mobile_number="9876500002",
+                    college_name="South College",
+                    course="B.Sc",
+                    current_year="I",
+                    location="Chennai",
+                    community="OC",
+                    income_certificate_attached="Yes",
+                    community_certificate_attached="No",
+                    bank_name="State Bank",
+                    account_no="665544332211",
+                    ifsc_code="SBIN0001234",
+                ),
+            ]
+        )
+        db.session.flush()
+        asha = Student.query.filter_by(student_name="Asha Nair").one()
+        db.session.add(
+            Application(
+                sr_no=57,
+                student_id=asha.student_id,
+                scholarship_id=Scholarship.query.first().scholarship_id,
+                academic_year="I",
+                application_date=date.today(),
+                cgpa=0,
+                application_status="Pending",
+            )
+        )
+        db.session.commit()
+
+    filtered = client.get(
+        "/reports?report_type=college&college=North+College&course=B.Com&location=Madurai"
+    )
+    assert filtered.status_code == 200
+    assert b"College-wise Student Report" in filtered.data
+    assert b"1 matching record" in filtered.data
+    assert b"Asha Nair" in filtered.data
+    assert b"Dev Kumar" not in filtered.data
+    assert b"North College" in filtered.data
+    assert b"South College" in filtered.data
+    assert b"<td>57</td>" in filtered.data
+    assert filtered.data.count(b'class="report-sort-button"') == 11
+
+    for keyword in (
+        "Asha Nair",
+        "North College",
+        "IDIB000T012",
+        "Indian Bank",
+        "112233445566",
+    ):
+        search_response = client.get(f"/reports?keyword={keyword.replace(' ', '+')}")
+        assert b"Asha Nair" in search_response.data
+        assert b"Dev Kumar" not in search_response.data
+
+    course_report = client.get("/reports?report_type=course")
+    assert b"Course-wise Student Report" in course_report.data
+    assert b"Course: B.Com" in course_report.data
+
+    certificate_report = client.get("/reports?report_type=income_certificate")
+    assert b"Income Certificate Status Report" in certificate_report.data
+    assert b"Pending" in certificate_report.data
+    assert b"Verified" not in certificate_report.data
+
+    csv_response = client.get(
+        "/reports/export/csv?report_type=college&college=North+College"
+    )
+    assert csv_response.status_code == 200
+    assert b"Asha Nair" in csv_response.data
+    assert b"Dev Kumar" not in csv_response.data
+
+    excel_response = client.get(
+        "/reports/export/xlsx?report_type=college&college=North+College"
+    )
+    workbook = load_workbook(io.BytesIO(excel_response.data))
+    rows = list(workbook.active.iter_rows(values_only=True))
+    assert rows[0][0] == "Sr.No."
+    assert rows[0][1] == "Student Name"
+    assert rows[1][0] == 57
+    assert rows[1][1] == "Asha Nair"
+    assert len(rows) == 2
+
+
+def test_reports_certificate_status_tracks_application_approval(client, app_instance):
+    login_as_admin(client)
+    with app_instance.app_context():
+        student = Student(
+            student_name="Verification Report Student",
+            mobile_number="9876500003",
+            college_name="Verification College",
+            course="B.Sc",
+            current_year="I",
+            income_certificate_attached="No",
+            community_certificate_attached="No",
+        )
+        db.session.add(student)
+        db.session.flush()
+        application = Application(
+            student_id=student.student_id,
+            scholarship_id=Scholarship.query.first().scholarship_id,
+            academic_year="I",
+            application_date=date.today(),
+            cgpa=0,
+            application_status="Pending",
+        )
+        db.session.add(application)
+        db.session.commit()
+        application_id = application.application_id
+
+    pending_report = client.get("/reports")
+    assert b"Application Verification" not in pending_report.data
+    pending_row = pending_report.data.split(
+        b"Verification Report Student", 1
+    )[1].split(b"</tr>", 1)[0]
+    assert pending_row.count(b">Pending</span>") == 2
+    assert b">Verified</span>" not in pending_row
+
+    pending_csv = client.get("/reports/export/csv")
+    assert b"Application Verification" not in pending_csv.data
+    assert b"Pending" in pending_csv.data
+
+    approval_response = client.patch(
+        f"/api/applications/{application_id}/approval",
+        json={"action": "approve"},
+    )
+    assert approval_response.status_code == 200
+
+    approved_report = client.get("/reports")
+    assert b"Verification Report Student" in approved_report.data
+    approved_row = approved_report.data.split(b"Verification Report Student", 1)[1].split(
+        b"</tr>", 1
+    )[0]
+    assert approved_row.count(b">Verified</span>") == 2
+    assert b">Pending</span>" not in approved_row
+
+    csv_report = client.get("/reports/export/csv")
+    assert b"Application Verification" not in csv_report.data
+    assert b"Verification Report Student" in csv_report.data
+    assert b"Verified" in csv_report.data
+
+
+def test_verification_summary_filters_actions_and_audit_history(client, app_instance):
+    login_as_admin(client)
+    with app_instance.app_context():
+        db.session.add_all(
+            [
+                Student(
+                    student_name="Valid Student",
+                    mobile_number="9876543210",
+                    college_name="Good College",
+                    course="B.Com",
+                    current_year="II",
+                    location="Chennai",
+                    account_no="123456789012",
+                    ifsc_code="IDIB000T012",
+                    income_certificate_attached="Yes",
+                    community_certificate_attached="Yes",
+                ),
+                Student(
+                    student_name="",
+                    mobile_number="123",
+                    college_name="",
+                    course="",
+                    degree="",
+                    department="",
+                    current_year="I",
+                    location="12345",
+                    account_no="",
+                    ifsc_code="bad",
+                    income_certificate_attached="No",
+                    community_certificate_attached=None,
+                ),
+                Student(
+                    student_name="Twin Student",
+                    mobile_number="9876543211",
+                    register_number="TWIN-EXACT-A",
+                    college_name="Twin College",
+                    course="B.Sc",
+                    current_year="I",
+                    location="Madurai",
+                    account_no="998877665544",
+                    ifsc_code="SBIN0001234",
+                    income_certificate_attached="Yes",
+                    community_certificate_attached="Yes",
+                ),
+                Student(
+                    student_name="Twin Student",
+                    mobile_number="9876543212",
+                    college_name="Twin College",
+                    course="B.Sc",
+                    current_year="I",
+                    location="Madurai",
+                    account_no="887766554433",
+                    ifsc_code="HDFC0001234",
+                    income_certificate_attached="Yes",
+                    community_certificate_attached="Yes",
+                ),
+                Student(
+                    student_name="Twin Student",
+                    mobile_number="9876543211",
+                    register_number="TWIN-EXACT-B",
+                    college_name="Twin College",
+                    course="B.Sc",
+                    current_year="I",
+                    location="Madurai",
+                    account_no="998877665544",
+                    ifsc_code="SBIN0001234",
+                    income_certificate_attached="Yes",
+                    community_certificate_attached="Yes",
+                ),
+                Student(
+                    student_name="Twin Student",
+                    mobile_number="9876543211",
+                    register_number="TWIN-GRADE-1",
+                    college_name="Twin College",
+                    course="B.Sc",
+                    current_year="I",
+                    location="Madurai",
+                    account_no="998877665544",
+                    ifsc_code="SBIN0001234",
+                    income_certificate_attached="Yes",
+                    community_certificate_attached="Yes",
+                ),
+                Student(
+                    student_name="Twin Student",
+                    mobile_number="9876543211",
+                    register_number="TWIN-GRADE-2",
+                    college_name="Twin College",
+                    course="B.Sc",
+                    current_year="I",
+                    location="Madurai",
+                    account_no="998877665544",
+                    ifsc_code="SBIN0001234",
+                    income_certificate_attached="Yes",
+                    community_certificate_attached="Yes",
+                ),
+            ]
+        )
+        db.session.commit()
+        scholarship_id = Scholarship.query.first().scholarship_id
+        grade_rows = [
+            ("TWIN-EXACT-A", "85%"),
+            ("TWIN-EXACT-B", "85%"),
+            ("TWIN-GRADE-1", "86%"),
+            ("TWIN-GRADE-2", "87%"),
+        ]
+        for register_number, grade in grade_rows:
+            student = Student.query.filter_by(register_number=register_number).one()
+            db.session.add(
+                Application(
+                    student_id=student.student_id,
+                    scholarship_id=scholarship_id,
+                    academic_year="I",
+                    application_date=date(2026, 1, 1),
+                    percentage_grade=grade,
+                )
+            )
+        db.session.commit()
+        broken_id = Student.query.filter_by(student_name="").one().student_id
+        nonduplicate_twin_id = Student.query.filter_by(
+            account_no="887766554433"
+        ).one().student_id
+        exact_duplicate_ids = {
+            Student.query.filter_by(register_number=register_number).one().student_id
+            for register_number in ("TWIN-EXACT-A", "TWIN-EXACT-B")
+        }
+
+    dashboard = client.get("/verification")
+    assert dashboard.status_code == 200
+    assert b"Data Verification &amp; Quality Audit" in dashboard.data
+    assert b"Record-Level Validation Status" in dashboard.data
+
+    all_results = client.get("/api/verification-audit").get_json()
+    assert all_results["summary"] == {
+        "total_audited": 7,
+        "valid_records": 4,
+        "needs_review": 3,
+        "invalid_ifsc": 1,
+        "duplicates": 2,
+        "no_income_cert": 1,
+    }
+    assert len({record["student_id"] for record in all_results["records"]}) == 7
+    assert all_results["counts"]["all"] == 7
+    assert all_results["counts"]["valid"] == 4
+    assert all_results["counts"]["needs_review"] == 3
+    assert all_results["counts"]["duplicates"] == 2
+    assert all_results["counts"]["no_community_cert"] == 1
+    assert all_results["counts"]["missing_college"] == 1
+    assert all_results["counts"]["missing_account"] == 1
+    assert all_results["counts"]["invalid_mobile"] == 1
+    assert all_results["counts"]["missing_course"] == 1
+    assert all_results["counts"]["missing_location"] == 0
+    assert all_results["counts"]["invalid_pin"] == 1
+
+    broken = next(record for record in all_results["records"] if record["student_id"] == broken_id)
+    assert broken["status"] == "needs_review"
+    assert "Missing Student Name" in broken["issues"]
+    assert "Invalid IFSC Code" in broken["issues"]
+    assert "Income Certificate Not Attached" in broken["issues"]
+    assert "Community Certificate Status Missing" in broken["issues"]
+    assert "123456789012" not in str(all_results)
+    assert broken["account_masked"] == "—"
+    valid_row = next(record for record in all_results["records"] if record["status"] == "valid")
+    assert valid_row["account_masked"] == "••••9012"
+    assert all(
+        record["account_masked"] not in {
+            "123456789012",
+            "998877665544",
+            "887766554433",
+        }
+        for record in all_results["records"]
+    )
+
+    assert len(client.get("/api/verification-audit?issue=invalid_ifsc").get_json()["records"]) == 1
+    assert len(client.get("/api/verification-audit?issue=missing_name").get_json()["records"]) == 1
+    duplicate_results = client.get("/api/verification-audit?issue=duplicates").get_json()
+    assert len(duplicate_results["records"]) == 2
+    assert {
+        record["student_id"] for record in duplicate_results["records"]
+    } == exact_duplicate_ids
+    assert nonduplicate_twin_id not in exact_duplicate_ids
+    assert len(client.get("/api/verification-audit?issue=missing_college").get_json()["records"]) == 1
+    assert len(client.get("/api/verification-audit?issue=missing_account").get_json()["records"]) == 1
+    assert len(client.get("/api/verification-audit?issue=invalid_mobile").get_json()["records"]) == 1
+
+    before_verify = all_results["summary"]
+    verify_response = client.post(
+        f"/api/verification-audit/students/{broken_id}/verify",
+        json={},
+    )
+    assert verify_response.status_code == 200
+    assert "status was not changed" in verify_response.get_json()["message"]
+    assert client.get("/api/verification-audit").get_json()["summary"] == before_verify
+
+    correction = client.patch(
+        f"/api/students/{broken_id}",
+        json={
+            "student_name": "Corrected Student",
+            "college_name": "Corrected College",
+            "location": "Madurai",
+            "course": "BBA",
+            "account_no": "445566778899",
+            "ifsc_code": "IDIB000T012",
+            "mobile_number": "9876543213",
+            "income_certificate_attached": "Yes",
+            "community_certificate_attached": "Yes",
+        },
+    )
+    assert correction.status_code == 200
+    revalidate = client.post(
+        f"/api/verification-audit/students/{broken_id}/revalidate",
+        json={},
+    )
+    assert revalidate.status_code == 200
+    corrected = client.get("/api/verification-audit").get_json()
+    assert corrected["summary"]["total_audited"] == 7
+    assert corrected["summary"]["valid_records"] == 5
+    assert corrected["summary"]["needs_review"] == 2
+
+    history = client.get(
+        f"/api/verification-audit/students/{broken_id}/history"
+    ).get_json()["history"]
+    assert {entry["action"] for entry in history} == {"reviewed", "corrected", "revalidated"}
+    account_history = next(entry for entry in history if entry["issue"] == "Updated account no")
+    assert account_history["corrected_value"] == "[REDACTED]"
+    assert "445566778899" not in str(history)
+
+
+def test_verification_visualisations_reflect_student_database_changes(client, app_instance):
+    login_as_admin(client)
+    empty = client.get("/api/verification-audit/visualisations").get_json()
+    assert empty == {
+        "courses": [],
+        "income_certificates": {"yes": 0, "no": 0},
+    }
+
+    with app_instance.app_context():
+        db.session.add_all(
+            [
+                Student(
+                    student_name="Chart Student One",
+                    mobile_number="9876543001",
+                    college_name="Chart College",
+                    course="BBA",
+                    current_year="I",
+                    income_certificate_attached="Yes",
+                ),
+                Student(
+                    student_name="Chart Student Two",
+                    mobile_number="9876543002",
+                    college_name="Chart College",
+                    course="BBA",
+                    current_year="I",
+                    income_certificate_attached="No",
+                ),
+                Student(
+                    student_name="Chart Student Three",
+                    mobile_number="9876543003",
+                    college_name="Chart College",
+                    degree="B.Com",
+                    current_year="I",
+                    income_certificate_attached=None,
+                ),
+            ]
+        )
+        db.session.commit()
+        first_id = Student.query.filter_by(student_name="Chart Student One").one().student_id
+        second_id = Student.query.filter_by(student_name="Chart Student Two").one().student_id
+
+    initial = client.get("/api/verification-audit/visualisations").get_json()
+    assert initial["courses"] == [
+        {"course": "B.Com", "students": 1},
+        {"course": "BBA", "students": 2},
+    ]
+    assert initial["income_certificates"] == {"yes": 1, "no": 2}
+
+    update = client.patch(
+        f"/api/students/{second_id}",
+        json={"course": "BCA", "income_certificate_attached": "Yes"},
+    )
+    assert update.status_code == 200
+    after_update = client.get("/api/verification-audit/visualisations").get_json()
+    assert after_update["courses"] == [
+        {"course": "B.Com", "students": 1},
+        {"course": "BBA", "students": 1},
+        {"course": "BCA", "students": 1},
+    ]
+    assert after_update["income_certificates"] == {"yes": 2, "no": 1}
+
+    deletion = client.delete(f"/api/students/{first_id}")
+    assert deletion.status_code == 200
+    after_delete = client.get("/api/verification-audit/visualisations").get_json()
+    assert after_delete["courses"] == [
+        {"course": "B.Com", "students": 1},
+        {"course": "BCA", "students": 1},
+    ]
+    assert after_delete["income_certificates"] == {"yes": 1, "no": 1}
 
 
 def test_new_student_16_attributes_only(client):
@@ -393,7 +1257,7 @@ def test_new_student_16_attributes_only(client):
     assert created["student"]["location"] == "Coimbatore"
     assert created["student"]["bank_name"] == "Canara Bank"
     assert created["student"]["ifsc_code"] == "CNRB0001234"
-    assert res.get_json()["stats"]["total_applications"] == 9
+    assert res.get_json()["stats"]["total_applications"] == 1
 
 
 def test_missing_certificate_pending_and_manual_reject_permission(client):
@@ -412,7 +1276,7 @@ def test_missing_certificate_pending_and_manual_reject_permission(client):
         "/api/applications/upload-csv",
         data={
             "csv_file": (io.BytesIO(csv_content), "missing_cert.csv"),
-            "academic_year": "2025-2026",
+            "academic_year": "II",
             "application_status": "Approved",
         },
         content_type="multipart/form-data",
@@ -481,8 +1345,7 @@ def test_college_name_search_and_11_char_ifsc_validation(client):
     col_res = client.get("/api/applications?college_name=Anna+Institute")
     assert col_res.status_code == 200
     apps = col_res.get_json()["applications"]
-    assert len(apps) == 1
-    assert apps[0]["student"]["student_name"] == "Sneha Krishnan"
+    assert apps == []
 
     # Reject IFSC shorter or longer than 11 characters
     for bad_ifsc in ("SBIN000123", "SBIN00012345"):

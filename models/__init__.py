@@ -12,3 +12,5 @@ from models.student import Student  # noqa: E402, F401
 from models.scholarship import Scholarship  # noqa: E402, F401
 from models.application import Application  # noqa: E402, F401
 from models.document import Document  # noqa: E402, F401
+from models.export_report import ExportReport  # noqa: E402, F401
+from models.verification_history import VerificationHistory  # noqa: E402, F401

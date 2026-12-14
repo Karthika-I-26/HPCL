@@ -38,6 +38,11 @@ class Application(db.Model):
         db.String(20), nullable=False, default="Pending", index=True
     )
     admin_remarks = db.Column(db.Text, nullable=True)
+    approval_remarks = db.Column(db.Text, nullable=True)
+    rejection_reason = db.Column(db.Text, nullable=True)
+    reviewed_by_admin_id = db.Column(db.Integer, nullable=True)
+    reviewed_by_admin_username = db.Column(db.String(80), nullable=True)
+    reviewed_at = db.Column(db.DateTime(timezone=True), nullable=True)
     updated_at = db.Column(
         db.DateTime,
         nullable=False,
@@ -79,6 +84,11 @@ class Application(db.Model):
             or (f"{float(self.cgpa):g}" if self.cgpa is not None else ""),
             "application_status": self.application_status,
             "admin_remarks": self.admin_remarks or "",
+            "approval_remarks": self.approval_remarks or "",
+            "rejection_reason": self.rejection_reason or "",
+            "reviewed_by_admin_id": self.reviewed_by_admin_id,
+            "reviewed_by_admin_username": self.reviewed_by_admin_username or "",
+            "reviewed_at": self.reviewed_at.isoformat() if self.reviewed_at else None,
             "student": self.student.to_dict() if self.student else None,
             "scholarship": self.scholarship.to_dict() if self.scholarship else None,
             "documents": [doc.to_dict() for doc in self.documents],
