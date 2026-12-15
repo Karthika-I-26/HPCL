@@ -30,7 +30,7 @@ class Application(db.Model):
         db.ForeignKey(
             "scholarships.scholarship_id", ondelete="RESTRICT", onupdate="CASCADE"
         ),
-        nullable=False,
+        nullable=True,
     )
     academic_year = db.Column(db.String(20), nullable=False, index=True)
     application_date = db.Column(db.Date, nullable=False)

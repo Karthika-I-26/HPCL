@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+
+{% block title %}Administrator Accounts - HPCL{% endblock %}
+
+{% block content %}
+<header class="ssms-page-header mb-3">
+  <h1 class="ssms-page-title"><i class="bi bi-people-fill me-2 text-primary"></i>Administrator Accounts</h1>
+  <p class="text-muted small mb-0">Create separate sign-in credentials for authorized administrators. New accounts use the Administrator Portal Sign In page.</p>
+</header>
+
+<div class="row g-3">
+  <div class="col-12 col-xl-5">
+    <section class="ssms-panel">
+      <div class="ssms-panel-header"><i class="bi bi-person-plus me-1"></i> Add Administrator</div>
+      <form method="POST" action="{{ url_for('auth.manage_admins') }}" class="p-3">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="mb-3">
+          <label for="adminUsername" class="form-label fw-semibold">Username</label>
+          <input class="form-control" id="adminUsername" name="username" value="{{ username or '' }}" maxlength="80" autocomplete="username" required>
+        </div>
+        <div class="mb-3">
+          <label for="adminPassword" class="form-label fw-semibold">Password</label>
+          <input class="form-control" type="password" id="adminPassword" name="password" minlength="8" autocomplete="new-password" required>
+          <div class="form-text">At least 8 characters. Passwords are stored as hashes.</div>
+        </div>
+        <button class="btn btn-ssms-blue" type="submit"><i class="bi bi-person-plus me-1"></i> Create Administrator</button>
+      </form>
+    </section>
+  </div>
+  <div class="col-12 col-xl-7">
+    <section class="ssms-panel">
+      <div class="ssms-panel-header"><i class="bi bi-list-ul me-1"></i> Existing Administrators</div>
+      <div class="table-responsive">
+        <table class="table table-hover align-middle ssms-table mb-0">
+          <thead><tr><th>Username</th><th>Created</th></tr></thead>
+          <tbody>
+            {% for admin in admins %}
+            <tr>
+              <td>{{ admin.username }}</td>
+              <td>{{ admin.created_at.strftime("%Y-%m-%d") }}</td>
+            </tr>
+            {% else %}
+            <tr><td colspan="2" class="text-center text-muted py-4">No administrator accounts have been created.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}

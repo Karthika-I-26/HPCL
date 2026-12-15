@@ -1,8 +1,12 @@
-from flask import Blueprint, jsonify, render_template
+from flask import Blueprint, jsonify, render_template, request
 from flask_login import login_required
 
-from models import Application, Scholarship, Student, db
-from routes.helpers import get_dashboard_statistics
+from models import Scholarship, Student, db
+from routes.helpers import (
+    get_available_academic_years,
+    get_current_academic_year,
+    get_dashboard_statistics,
+)
 
 dashboard_bp = Blueprint("dashboard", __name__)
 
@@ -10,7 +14,20 @@ dashboard_bp = Blueprint("dashboard", __name__)
 @dashboard_bp.route("/dashboard")
 @login_required
 def index():
-    stats = get_dashboard_statistics()
+    academic_years = get_available_academic_years()
+    latest_academic_year = get_current_academic_year() or ""
+
+    if "academic_year" in request.args:
+        requested_year = request.args.get("academic_year", "")
+        selected_academic_year = (
+            requested_year
+            if not requested_year or requested_year in academic_years
+            else latest_academic_year
+        )
+    else:
+        selected_academic_year = latest_academic_year
+
+    stats = get_dashboard_statistics(selected_academic_year or None)
     scholarships = Scholarship.query.order_by(Scholarship.scholarship_name.asc()).all()
     departments = [
         row[0]
@@ -36,14 +53,6 @@ def index():
         .all()
         if row[0]
     ]
-    academic_years = [
-        row[0]
-        for row in db.session.query(Application.academic_year)
-        .distinct()
-        .order_by(Application.academic_year.desc())
-        .all()
-        if row[0]
-    ]
     students = Student.query.order_by(Student.student_name.asc()).all()
     return render_template(
         "dashboard.html",
@@ -53,6 +62,8 @@ def index():
         locations=locations,
         colleges=colleges,
         academic_years=academic_years,
+        selected_academic_year=selected_academic_year,
+        latest_academic_year=latest_academic_year,
         students=students,
     )
 
@@ -60,7 +71,9 @@ def index():
 @dashboard_bp.route("/api/dashboard/stats", methods=["GET"])
 @login_required
 def api_stats():
-    return jsonify(get_dashboard_statistics())
+    return jsonify(
+        get_dashboard_statistics(request.args.get("academic_year") or None)
+    )
 
 
 @dashboard_bp.route("/api/filters/options", methods=["GET"])
@@ -94,14 +107,7 @@ def api_filter_options():
         .all()
         if row[0]
     ]
-    academic_years = [
-        row[0]
-        for row in db.session.query(Application.academic_year)
-        .distinct()
-        .order_by(Application.academic_year.desc())
-        .all()
-        if row[0]
-    ]
+    academic_years = get_available_academic_years()
     students = [
         {
             "student_id": s.student_id,

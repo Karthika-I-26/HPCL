@@ -8,6 +8,7 @@ from urllib.parse import urljoin, urlparse
 
 from flask import abort, current_app, request, session
 from sqlalchemy import case, func, inspect, text
+from sqlalchemy.schema import CreateIndex, CreateTable
 from werkzeug.utils import secure_filename
 
 from models import Admin, Application, Document, Scholarship, Student, db
@@ -103,7 +104,9 @@ def parse_date(value: str, field_label: str) -> tuple[date | None, str | None]:
         return None, f"{field_label} must be in YYYY-MM-DD format."
 
 
-def validate_student_data(data: dict) -> tuple[dict, list[str]]:
+def validate_student_data(
+    data: dict, *, strict: bool = True
+) -> tuple[dict, list[str]]:
     """Validate and sanitize student input fields."""
     errors: list[str] = []
     cleaned: dict = {}
@@ -122,9 +125,13 @@ def validate_student_data(data: dict) -> tuple[dict, list[str]]:
     for key, (label, max_len) in required_text.items():
         val = str(normalized.get(key, "") or "").strip()
         if not val:
-            errors.append(f"{label} is required.")
+            if strict:
+                errors.append(f"{label} is required.")
         elif len(val) > max_len:
-            errors.append(f"{label} must be at most {max_len} characters.")
+            if strict:
+                errors.append(f"{label} must be at most {max_len} characters.")
+            else:
+                val = val[:max_len]
         cleaned[key] = val
 
     optional_text = {
@@ -144,7 +151,10 @@ def validate_student_data(data: dict) -> tuple[dict, list[str]]:
     for key, (label, max_len) in optional_text.items():
         val = str(normalized.get(key, "") or "").strip()
         if val and len(val) > max_len:
-            errors.append(f"{label} must be at most {max_len} characters.")
+            if strict:
+                errors.append(f"{label} must be at most {max_len} characters.")
+            else:
+                val = val[:max_len]
         cleaned[key] = val or None
 
     if not cleaned["course"] and cleaned["degree"]:
@@ -157,44 +167,55 @@ def validate_student_data(data: dict) -> tuple[dict, list[str]]:
     raw_dob = str(normalized.get("date_of_birth", "") or "").strip()
     if raw_dob:
         dob, dob_err = parse_date(raw_dob, "Date of Birth")
-        if dob_err:
+        if dob_err and strict:
             errors.append(dob_err)
         elif dob and dob > date.today():
-            errors.append("Date of Birth cannot be in the future.")
+            if strict:
+                errors.append("Date of Birth cannot be in the future.")
+                dob = None
         cleaned["date_of_birth"] = dob
     else:
         cleaned["date_of_birth"] = None
 
     gender = str(normalized.get("gender", "") or "").strip()
     if gender and gender not in ALLOWED_GENDERS:
-        errors.append("Gender must be Male, Female, or Other.")
+        if strict:
+            errors.append("Gender must be Male, Female, or Other.")
+        else:
+            gender = gender[:20]
     cleaned["gender"] = gender or None
 
     mobile = str(normalized.get("mobile_number", "") or "").strip()
     digits_only = re.sub(r"\D", "", mobile)
-    if not mobile or not MOBILE_REGEX.match(mobile) or not (10 <= len(digits_only) <= 15):
+    if strict and (
+        not mobile or not MOBILE_REGEX.match(mobile) or not (10 <= len(digits_only) <= 15)
+    ):
         errors.append("Mobile Number must contain 10 to 15 digits.")
-    cleaned["mobile_number"] = mobile
+    cleaned["mobile_number"] = mobile[:20] if not strict else mobile
 
     account_no = str(normalized.get("account_no", "") or "").strip()
-    if account_no and not re.fullmatch(r"[A-Za-z0-9\-]{6,30}", account_no):
+    if strict and account_no and not re.fullmatch(r"[A-Za-z0-9\-]{6,30}", account_no):
         errors.append("Account Number must be 6 to 30 alphanumeric characters.")
-    cleaned["account_no"] = account_no or None
+    cleaned["account_no"] = (account_no if strict else account_no[:30]) or None
 
-    ifsc_code = str(normalized.get("ifsc_code", "") or "").strip().upper()
-    if ifsc_code and not re.fullmatch(r"[A-Z0-9]{11}", ifsc_code):
+    ifsc_code = str(normalized.get("ifsc_code", "") or "").strip()
+    if strict:
+        ifsc_code = ifsc_code.upper()
+    if strict and ifsc_code and not re.fullmatch(r"[A-Z0-9]{11}", ifsc_code):
         errors.append("IFSC Code must be exactly 11 alphanumeric characters.")
-    cleaned["ifsc_code"] = ifsc_code or None
+    cleaned["ifsc_code"] = (ifsc_code if strict else ifsc_code[:30]) or None
 
     email = str(normalized.get("email", "") or "").strip()
-    if email and (len(email) > 150 or not EMAIL_REGEX.match(email)):
+    if strict and email and (len(email) > 150 or not EMAIL_REGEX.match(email)):
         errors.append("Email Address format is invalid.")
-    cleaned["email"] = email or None
+    cleaned["email"] = (email if strict else email[:150]) or None
 
     return cleaned, errors
 
 
-def validate_application_data(data: dict) -> tuple[dict, list[str]]:
+def validate_application_data(
+    data: dict, *, enforce_grade_range: bool = True
+) -> tuple[dict, list[str]]:
     """Validate and sanitize scholarship application input fields."""
     errors: list[str] = []
     cleaned: dict = {}
@@ -212,20 +233,28 @@ def validate_application_data(data: dict) -> tuple[dict, list[str]]:
     else:
         cleaned["sr_no"] = None
 
-    try:
-        scholarship_id = int(data.get("scholarship_id"))
-        if scholarship_id <= 0:
-            raise ValueError
-        cleaned["scholarship_id"] = scholarship_id
-    except (TypeError, ValueError):
-        errors.append("Please select a valid Scholarship.")
+    raw_scholarship_id = str(data.get("scholarship_id") or "").strip()
+    if not raw_scholarship_id:
         cleaned["scholarship_id"] = None
+    else:
+        try:
+            scholarship_id = int(raw_scholarship_id)
+            if scholarship_id <= 0:
+                raise ValueError
+            cleaned["scholarship_id"] = scholarship_id
+        except ValueError:
+            errors.append("Please select a valid Scholarship.")
+            cleaned["scholarship_id"] = None
 
     academic_year = str(data.get("academic_year", "") or "").strip()
     if not academic_year:
-        errors.append("Academic Year is required (I to VI).")
-    elif academic_year not in {"I", "II", "III", "IV", "V", "VI"}:
-        errors.append("Academic Year must be I, II, III, IV, V, or VI.")
+        errors.append("Academic Year is required.")
+    elif academic_year not in {"I", "II", "III", "IV", "V", "VI"} and not re.fullmatch(
+        r"\d{4}(?:-\d{2,4})?", academic_year
+    ):
+        errors.append(
+            "Academic Year must be a four-digit year, a year range, or I, II, III, IV, V, or VI."
+        )
     cleaned["academic_year"] = academic_year
 
     app_date_raw = data.get("application_date") or date.today().isoformat()
@@ -258,7 +287,7 @@ def validate_application_data(data: dict) -> tuple[dict, list[str]]:
         if num_match:
             try:
                 cgpa_num = Decimal(num_match.group(1))
-                if cgpa_num < 0 or cgpa_num > 100:
+                if enforce_grade_range and (cgpa_num < 0 or cgpa_num > 100):
                     errors.append("Percentage / CGPA value must be between 0 and 100.")
                 cleaned["cgpa"] = cgpa_num.quantize(Decimal("0.01"))
             except (InvalidOperation, ValueError):
@@ -332,9 +361,9 @@ def delete_upload_file(relative_path: str | None) -> None:
             pass
 
 
-def get_dashboard_statistics() -> dict:
+def get_dashboard_statistics(academic_year: str | None = None) -> dict:
     """Calculate summary application statistics dynamically from the database."""
-    row = db.session.query(
+    query = db.session.query(
         func.count(Application.application_id).label("total"),
         func.coalesce(
             func.sum(case((Application.application_status == "Approved", 1), else_=0)), 0
@@ -351,7 +380,10 @@ def get_dashboard_statistics() -> dict:
         func.coalesce(
             func.sum(case((Application.application_status == "Rejected", 1), else_=0)), 0
         ).label("rejected"),
-    ).one()
+    )
+    if academic_year:
+        query = query.filter(Application.academic_year == academic_year)
+    row = query.one()
 
     return {
         "total_applications": int(row.total or 0),
@@ -360,6 +392,28 @@ def get_dashboard_statistics() -> dict:
         "pending_applications": int(row.pending or 0),
         "rejected_applications": int(row.rejected or 0),
     }
+
+
+def get_available_academic_years() -> list[str]:
+    """Return four-digit calendar years that currently have application records."""
+    return [
+        year
+        for (year,) in db.session.query(Application.academic_year)
+        .filter(Application.academic_year.isnot(None), Application.academic_year != "")
+        .distinct()
+        .order_by(Application.academic_year.desc())
+        .all()
+        if re.fullmatch(r"\d{4}", year)
+    ]
+
+
+def get_current_academic_year() -> str | None:
+    """Return the latest uploaded or available calendar year for year-scoped pages."""
+    academic_years = get_available_academic_years()
+    latest_uploaded_year = session.get("latest_uploaded_academic_year")
+    if latest_uploaded_year in academic_years:
+        return latest_uploaded_year
+    return max(academic_years, key=int) if academic_years else None
 
 
 def parse_application_id_search(query_str: str) -> tuple[int | None, str]:
@@ -484,6 +538,52 @@ def ensure_schema_columns() -> None:
                     text(f"ALTER TABLE applications ADD COLUMN {col_name} {col_def}")
                 )
         db.session.commit()
+
+        scholarship_column = next(
+            col
+            for col in inspect(db.engine).get_columns("applications")
+            if col["name"] == "scholarship_id"
+        )
+        if not scholarship_column["nullable"]:
+            if db.engine.dialect.name == "mysql":
+                db.session.execute(
+                    text("ALTER TABLE applications MODIFY COLUMN scholarship_id INT NULL")
+                )
+                db.session.commit()
+            elif db.engine.dialect.name == "sqlite":
+                connection = db.engine.connect()
+                try:
+                    connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+                    connection.exec_driver_sql("PRAGMA legacy_alter_table=ON")
+                    connection.commit()
+                    with connection.begin():
+                        connection.exec_driver_sql(
+                            "ALTER TABLE applications RENAME TO applications_before_nullable"
+                        )
+                        connection.execute(CreateTable(Application.__table__))
+                        column_names = [
+                            column.name for column in Application.__table__.columns
+                        ]
+                        columns = ", ".join(f'"{name}"' for name in column_names)
+                        connection.exec_driver_sql(
+                            f"INSERT INTO applications ({columns}) "
+                            f"SELECT {columns} FROM applications_before_nullable"
+                        )
+                        connection.exec_driver_sql(
+                            "DROP TABLE applications_before_nullable"
+                        )
+                        for index in Application.__table__.indexes:
+                            connection.execute(CreateIndex(index))
+                    connection.exec_driver_sql("PRAGMA foreign_keys=ON")
+                    connection.exec_driver_sql("PRAGMA legacy_alter_table=OFF")
+                    connection.commit()
+                finally:
+                    if connection.in_transaction():
+                        connection.rollback()
+                    connection.exec_driver_sql("PRAGMA foreign_keys=ON")
+                    connection.exec_driver_sql("PRAGMA legacy_alter_table=OFF")
+                    connection.commit()
+                    connection.close()
 
     if "colleges" in tables:
         college_cols = {

@@ -1,7 +1,9 @@
 from flask import Blueprint, flash, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required, login_user, logout_user
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 
-from models import Admin
+from models import Admin, db
 from routes.helpers import is_safe_url
 
 auth_bp = Blueprint("auth", __name__)
@@ -51,3 +53,38 @@ def logout():
     logout_user()
     flash("You have been signed out successfully.", "info")
     return redirect(url_for("auth.login"))
+
+
+@auth_bp.route("/admins", methods=["GET", "POST"])
+@login_required
+def manage_admins():
+    if not isinstance(current_user._get_current_object(), Admin):
+        return "Administrator access required.", 403
+
+    username = ""
+    if request.method == "POST":
+        username = (request.form.get("username") or "").strip()
+        password = request.form.get("password") or ""
+
+        if not username or len(username) > 80:
+            flash("Username is required and must be 80 characters or fewer.", "danger")
+        elif len(password) < 8:
+            flash("Password must be at least 8 characters.", "danger")
+        elif Admin.query.filter(
+            func.lower(Admin.username) == username.casefold()
+        ).first():
+            flash("That administrator username is already in use.", "danger")
+        else:
+            admin = Admin(username=username)
+            admin.set_password(password)
+            db.session.add(admin)
+            try:
+                db.session.commit()
+                flash("Administrator account created successfully.", "success")
+                return redirect(url_for("auth.manage_admins"))
+            except IntegrityError:
+                db.session.rollback()
+                flash("That administrator username is already in use.", "danger")
+
+    admins = Admin.query.order_by(Admin.username.asc()).all()
+    return render_template("admin_users.html", admins=admins, username=username)

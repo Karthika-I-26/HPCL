@@ -9,6 +9,9 @@
       <i class="bi bi-file-earmark-bar-graph-fill me-2 text-primary"></i>Scholarship Reports &amp; Exports
     </h1>
     <p class="text-muted small mb-0">Generate grouped or certificate-status reports, filter records, and export to Excel, CSV, or Print.</p>
+    <p class="text-muted small mb-0 mt-1">
+      {% if filters.academic_year %}Showing records for academic year {{ filters.academic_year }}.{% else %}No calendar-year records are available; showing all student records.{% endif %}
+    </p>
   </div>
 </header>
 

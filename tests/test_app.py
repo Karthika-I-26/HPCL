@@ -108,6 +108,52 @@ def test_admin_login_and_logout(client):
     assert b"Administrator Portal Sign In" in out.data
 
 
+def test_admins_can_create_another_admin_account(client, app_instance):
+    assert client.get("/admins").status_code == 302
+    login_as_admin(client)
+
+    page = client.get("/admins")
+    assert page.status_code == 200
+    assert b"Administrator Accounts" in page.data
+    assert b"Administrator Portal Sign In" in page.data
+
+    created = client.post(
+        "/admins",
+        data={"username": "reviewer", "password": "secure-pass-123"},
+        follow_redirects=True,
+    )
+    assert created.status_code == 200
+    assert b"Administrator account created successfully." in created.data
+
+    with app_instance.app_context():
+        reviewer = Admin.query.filter_by(username="reviewer").one()
+        assert reviewer.check_password("secure-pass-123")
+        assert reviewer.password_hash != "secure-pass-123"
+
+    duplicate = client.post(
+        "/admins",
+        data={"username": "REVIEWER", "password": "another-pass-123"},
+    )
+    assert duplicate.status_code == 200
+    assert b"already in use" in duplicate.data
+
+    short_password = client.post(
+        "/admins",
+        data={"username": "reviewer2", "password": "short"},
+    )
+    assert short_password.status_code == 200
+    assert b"at least 8 characters" in short_password.data
+
+    other_admin_client = app_instance.test_client()
+    login = other_admin_client.post(
+        "/login",
+        data={"username": "reviewer", "password": "secure-pass-123"},
+        follow_redirects=True,
+    )
+    assert login.status_code == 200
+    assert b"Admin: <strong class=\"text-white\">reviewer</strong>" in login.data
+
+
 def test_college_key_migrates_on_existing_database(app_instance):
     from sqlalchemy import text
 
@@ -633,6 +679,78 @@ def test_approval_fields_migrate_on_existing_database(app_instance):
         }.issubset(columns)
 
 
+def test_scholarship_column_migrates_to_nullable_on_existing_sqlite_database(
+    app_instance,
+):
+    from sqlalchemy import MetaData, inspect, text
+    from sqlalchemy.schema import CreateIndex, CreateTable
+
+    from routes.helpers import ensure_schema_columns
+
+    with app_instance.app_context():
+        student = Student(
+            student_name="Existing Assigned Student",
+            mobile_number="9876501100",
+            college_name="Existing College",
+            current_year="II",
+        )
+        db.session.add(student)
+        db.session.flush()
+        application = Application(
+            student_id=student.student_id,
+            scholarship_id=Scholarship.query.first().scholarship_id,
+            academic_year="II",
+            application_date=date.today(),
+        )
+        db.session.add(application)
+        db.session.commit()
+        application_id = application.application_id
+        existing_row = db.session.execute(
+            text("SELECT * FROM applications WHERE application_id = :id"),
+            {"id": application_id},
+        ).mappings().one()
+        db.session.commit()
+
+        legacy_metadata = MetaData()
+        for table in db.metadata.sorted_tables:
+            table.to_metadata(legacy_metadata)
+        legacy_table = legacy_metadata.tables["applications"]
+        legacy_table.c.scholarship_id.nullable = False
+        columns = list(existing_row.keys())
+        column_sql = ", ".join(f'"{column}"' for column in columns)
+        values_sql = ", ".join(f":{column}" for column in columns)
+
+        with db.engine.connect() as connection:
+            connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+            connection.commit()
+            with connection.begin():
+                connection.exec_driver_sql("DROP TABLE applications")
+                connection.execute(CreateTable(legacy_table))
+                for index in legacy_table.indexes:
+                    connection.execute(CreateIndex(index))
+                connection.execute(
+                    text(
+                        f"INSERT INTO applications ({column_sql}) "
+                        f"VALUES ({values_sql})"
+                    ),
+                    dict(existing_row),
+                )
+            connection.exec_driver_sql("PRAGMA foreign_keys=ON")
+            connection.commit()
+
+        ensure_schema_columns()
+
+        scholarship_column = next(
+            column
+            for column in inspect(db.engine).get_columns("applications")
+            if column["name"] == "scholarship_id"
+        )
+        assert scholarship_column["nullable"] is True
+        migrated_application = db.session.get(Application, application_id)
+        assert migrated_application.scholarship_id is not None
+        assert db.session.execute(text("PRAGMA foreign_key_check")).all() == []
+
+
 def test_create_edit_status_delete_application_and_duplicate_guard(client, app_instance):
     login_as_admin(client)
 
@@ -752,6 +870,66 @@ def test_create_edit_status_delete_application_and_duplicate_guard(client, app_i
     del_res = client.delete(f"/api/applications/{new_app_id}")
     assert del_res.status_code == 200
     assert del_res.get_json()["stats"]["total_applications"] == 0
+
+
+def test_applications_remain_unassigned_until_admin_selects_a_scheme(client, app_instance):
+    login_as_admin(client)
+    created = client.post(
+        "/api/applications",
+        json={
+            "student_mode": "new",
+            "student_name": "Unassigned Student",
+            "mobile_number": "9876509999",
+            "college_name": "Unassigned College",
+            "current_year": "I",
+            "academic_year": "I",
+            "cgpa": "85",
+        },
+    )
+    assert created.status_code == 201
+    application = created.get_json()["application"]
+    assert application["scholarship_id"] is None
+    assert application["scholarship"] is None
+    application_id = application["application_id"]
+
+    listed = client.get("/api/applications?student_name=Unassigned+Student")
+    assert listed.status_code == 200
+    assert [row["application_id"] for row in listed.get_json()["applications"]] == [
+        application_id
+    ]
+    details = client.get(f"/applications/{application_id}")
+    assert details.status_code == 200
+    assert b"Unassigned" in details.data
+    dashboard = client.get("/dashboard")
+    assert b"Unassigned \xe2\x80\x94 assign later" in dashboard.data
+
+    with app_instance.app_context():
+        scholarship_id = Scholarship.query.first().scholarship_id
+
+    assigned = client.put(
+        f"/api/applications/{application_id}",
+        json={
+            "scholarship_id": scholarship_id,
+            "academic_year": "I",
+            "cgpa": "85",
+        },
+    )
+    assert assigned.status_code == 200
+    assert assigned.get_json()["application"]["scholarship_id"] == scholarship_id
+
+    unchanged = client.put(
+        f"/api/applications/{application_id}",
+        json={"academic_year": "I", "cgpa": "85"},
+    )
+    assert unchanged.status_code == 200
+    assert unchanged.get_json()["application"]["scholarship_id"] == scholarship_id
+
+    unassigned = client.put(
+        f"/api/applications/{application_id}",
+        json={"scholarship_id": "", "academic_year": "I", "cgpa": "85"},
+    )
+    assert unassigned.status_code == 200
+    assert unassigned.get_json()["application"]["scholarship_id"] is None
 
 
 def test_student_crud_scholarships_sorting_and_validation(client, app_instance):
@@ -951,8 +1129,8 @@ def test_csv_upload_and_excel_export(client, app_instance):
     upload_res = client.post(
         "/api/applications/upload-csv",
         data={
-            "csv_file": (io.BytesIO(csv_content), "students.csv"),
-            "academic_year": "III",
+            "csv_file": (io.BytesIO(csv_content), "students_2025.csv"),
+            "academic_year": "2025",
             "application_status": "Pending",
         },
         content_type="multipart/form-data",
@@ -961,6 +1139,33 @@ def test_csv_upload_and_excel_export(client, app_instance):
     payload = upload_res.get_json()
     assert payload["created_count"] == 1
     assert payload["stats"]["total_applications"] == 1
+    imported_applications = client.get(
+        "/api/applications?student_name=Karthik+Raja"
+    ).get_json()["applications"]
+    assert len(imported_applications) == 1
+    assert imported_applications[0]["scholarship_id"] is None
+    assert imported_applications[0]["scholarship"] is None
+
+    with app_instance.app_context():
+        scholarship_id = Scholarship.query.first().scholarship_id
+    assigned_csv = (
+        "Student Name,College,Year,Mobile Number,Percentage / Grade (CGPA)\n"
+        "Assigned Import Student,Assigned College,II,9876512340,88\n"
+    ).encode("utf-8")
+    assigned_import = client.post(
+        "/api/applications/upload-csv",
+        data={
+            "csv_file": (io.BytesIO(assigned_csv), "assigned_2025.csv"),
+            "academic_year": "2025",
+            "scholarship_id": str(scholarship_id),
+        },
+        content_type="multipart/form-data",
+    )
+    assert assigned_import.status_code == 200
+    imported_assigned = client.get(
+        "/api/applications?student_name=Assigned+Import+Student"
+    ).get_json()["applications"]
+    assert imported_assigned[0]["scholarship_id"] == scholarship_id
 
     # Verify exported Excel has exact 16 column headers and the imported row
     exp_res = client.get("/api/applications/export-excel?student_name=Karthik+Raja")
@@ -1004,6 +1209,210 @@ def test_csv_upload_and_excel_export(client, app_instance):
     # Verify CSV and XLSX template downloads
     assert client.get("/api/applications/csv-template").status_code == 200
     assert client.get("/api/applications/csv-template?format=xlsx").status_code == 200
+
+
+def test_year_named_csv_upload_filters_dashboard_stats_and_exports(client, app_instance):
+    from openpyxl import load_workbook
+
+    login_as_admin(client)
+
+    def upload_year(filename, student_name, mobile_number, year):
+        csv_content = (
+            "Student Name,College,Year,Mobile Number,Percentage / Grade (CGPA),Academic Year\n"
+            f"{student_name},Year College,II,{mobile_number},88,1999\n"
+        ).encode("utf-8")
+        return client.post(
+            "/api/applications/upload-csv",
+            data={
+                "csv_file": (io.BytesIO(csv_content), filename),
+                "academic_year": year,
+            },
+            content_type="multipart/form-data",
+        )
+
+    imported_2025 = upload_year(
+        "scholarship_2025.csv", "Student 2025", "9876502025", "2025"
+    )
+    assert imported_2025.status_code == 200
+    assert imported_2025.get_json()["academic_year"] == "2025"
+    assert "Academic year 2025" in imported_2025.get_json()["message"]
+    first_dashboard = client.get("/dashboard")
+    assert b'<option value="2025" selected>2025</option>' in first_dashboard.data
+
+    imported_2026 = upload_year(
+        "scholarship_2026.csv", "Student 2026", "9876502026", "2026"
+    )
+    assert imported_2026.status_code == 200
+    assert imported_2026.get_json()["academic_year"] == "2026"
+    assert imported_2026.get_json()["created_count"] == 1
+
+    dashboard = client.get("/dashboard")
+    assert b'<option value="2026" selected>2026</option>' in dashboard.data
+    assert b'value="2025"' in dashboard.data
+    assert b">2025</option>" in dashboard.data
+
+    available_years = client.get("/api/filters/options").get_json()[
+        "academic_years"
+    ]
+    assert available_years == ["2026", "2025"]
+    assert all(year.isdigit() and len(year) == 4 for year in available_years)
+
+    all_2025 = client.get("/api/applications?academic_year=2025").get_json()
+    assert [row["student"]["student_name"] for row in all_2025["applications"]] == [
+        "Student 2025"
+    ]
+    assert all_2025["stats"]["total_applications"] == 1
+    assert all_2025["stats"]["pending_applications"] == 1
+
+    application_2025_id = all_2025["applications"][0]["application_id"]
+    approved_2025 = client.patch(
+        f"/api/applications/{application_2025_id}/status",
+        json={"application_status": "Approved"},
+    )
+    assert approved_2025.status_code == 200
+    scoped_stats = client.get("/api/dashboard/stats?academic_year=2025").get_json()
+    assert scoped_stats["total_applications"] == 1
+    assert scoped_stats["approved_applications"] == 1
+    assert scoped_stats["pending_applications"] == 0
+
+    combined_filter = client.get(
+        "/api/applications?academic_year=2025&student_name=Student+2025"
+    ).get_json()
+    assert len(combined_filter["applications"]) == 1
+    assert client.get(
+        "/api/applications?academic_year=2025&student_name=Student+2026"
+    ).get_json()["applications"] == []
+
+    year_2026 = client.get("/api/applications?academic_year=2026").get_json()
+    assert [row["student"]["student_name"] for row in year_2026["applications"]] == [
+        "Student 2026"
+    ]
+    assert year_2026["stats"]["pending_applications"] == 1
+
+    export_2025 = client.get("/api/applications/export-excel?academic_year=2025")
+    workbook_2025 = load_workbook(io.BytesIO(export_2025.data))
+    assert workbook_2025.active.max_row == 2
+    assert workbook_2025.active["D2"].value == "Student 2025"
+
+    export_2026 = client.get("/api/applications/export-excel?academic_year=2026")
+    workbook_2026 = load_workbook(io.BytesIO(export_2026.data))
+    assert workbook_2026.active.max_row == 2
+    assert workbook_2026.active["D2"].value == "Student 2026"
+
+    invalid_filename = client.post(
+        "/api/applications/upload-csv",
+        data={
+            "csv_file": (
+                io.BytesIO(b"Student Name,College,Year,Mobile Number\nBad,College,I,1234567"),
+                "scholarship_2027_data.csv",
+            ),
+            "academic_year": "2027",
+        },
+        content_type="multipart/form-data",
+    )
+    assert invalid_filename.status_code == 400
+    assert b"filename must end with _YYYY.csv" in invalid_filename.data
+
+    missing_year = client.post(
+        "/api/applications/upload-csv",
+        data={
+            "csv_file": (
+                io.BytesIO(
+                    b"Student Name,College,Year,Mobile Number,Percentage / Grade (CGPA)\n"
+                    b"Filename Year Student,College,I,9876502027,85"
+                ),
+                "scholarship_2027.csv",
+            ),
+        },
+        content_type="multipart/form-data",
+    )
+    assert missing_year.status_code == 200
+    assert missing_year.get_json()["academic_year"] == "2027"
+    imported_2027 = client.get(
+        "/api/applications?academic_year=2027"
+    ).get_json()["applications"]
+    assert imported_2027[0]["academic_year"] == "2027"
+
+    mismatched_year = upload_year(
+        "scholarship_2028.csv", "Filename Overrides Form Year", "9876502028", "2026"
+    )
+    assert mismatched_year.status_code == 200
+    assert mismatched_year.get_json()["academic_year"] == "2028"
+    imported_2028 = client.get(
+        "/api/applications?academic_year=2028"
+    ).get_json()["applications"]
+    assert imported_2028[0]["academic_year"] == "2028"
+
+    invalid_year_filename = client.post(
+        "/api/applications/upload-csv",
+        data={
+            "csv_file": (
+                io.BytesIO(
+                    b"Student Name,College,Year,Mobile Number,Percentage / Grade (CGPA)\n"
+                    b"Valid Row,Partial College,II,9876502030,80\n"
+                ),
+                "partial_2029_backup.csv",
+            ),
+        },
+        content_type="multipart/form-data",
+    )
+    assert invalid_year_filename.status_code == 400
+    assert client.get("/api/applications?academic_year=2029").get_json()[
+        "applications"
+    ] == []
+    unchanged_dashboard = client.get("/dashboard")
+    assert b'<option value="2028" selected>2028</option>' in unchanged_dashboard.data
+
+
+def test_csv_upload_accepts_nonstandard_ifsc_codes(client):
+    login_as_admin(client)
+    csv_content = (
+        "Student Name,College,Year,Mobile Number,IFSCCode,Percentage / Grade (CGPA)\n"
+        "Flexible IFSC Student,IFSC College,II,9876502035,bank-code #A7,82\n"
+    ).encode("utf-8")
+
+    response = client.post(
+        "/api/applications/upload-csv",
+        data={
+            "csv_file": (io.BytesIO(csv_content), "ifsc_upload_2026.csv"),
+        },
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 200
+    application = client.get(
+        "/api/applications?student_name=Flexible+IFSC+Student"
+    ).get_json()["applications"][0]
+    assert application["student"]["ifsc_code"] == "bank-code #A7"
+
+
+def test_csv_upload_only_rejects_year_filename_not_row_values(client):
+    login_as_admin(client)
+    csv_content = (
+        "Student Name,College,Year,Mobile Number,IFSCCode,Account No.,"
+        "Percentage / Grade (CGPA),Status,Scholarship Name\n"
+        ",,,not a phone,bank-code #A7,!,120%,Rejected,Unknown Scheme\n"
+    ).encode("utf-8")
+
+    response = client.post(
+        "/api/applications/upload-csv",
+        data={"csv_file": (io.BytesIO(csv_content), "loose_values_2026.csv")},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 200
+    assert response.get_json()["created_count"] == 1
+    application = client.get("/api/applications?academic_year=2026").get_json()[
+        "applications"
+    ][0]
+    assert application["student"]["student_name"] == ""
+    assert application["student"]["college_name"] == ""
+    assert application["student"]["mobile_number"] == "not a phone"
+    assert application["student"]["account_no"] == "!"
+    assert application["student"]["ifsc_code"] == "bank-code #A7"
+    assert application["percentage_grade"] == "120%"
+    assert application["application_status"] == "Rejected"
+    assert application["scholarship_id"] is None
 
 
 def test_xlsx_import_converts_percentages_to_points_and_preserves_numbers(client):
@@ -1061,7 +1470,10 @@ def test_xlsx_import_converts_percentages_to_points_and_preserves_numbers(client
 
     upload_res = client.post(
         "/api/applications/upload-csv",
-        data={"csv_file": (workbook_data, "grades.xlsx")},
+        data={
+            "csv_file": (workbook_data, "grades_2025.xlsx"),
+            "academic_year": "2025",
+        },
         content_type="multipart/form-data",
     )
 
@@ -1201,6 +1613,87 @@ def test_reports_filter_database_students_and_export_csv_excel(client, app_insta
     assert rows[1][0] == 57
     assert rows[1][1] == "Asha Nair"
     assert len(rows) == 2
+
+
+def test_reports_and_verification_are_scoped_to_latest_year(client, app_instance):
+    login_as_admin(client)
+    with app_instance.app_context():
+        scholarship_id = Scholarship.query.first().scholarship_id
+        previous = Student(
+            student_name="Previous Year Student",
+            mobile_number="9876500101",
+            college_name="Previous College",
+            course="B.Com",
+            current_year="II",
+            location="Madurai",
+            community="BC",
+            community_certificate_attached="Yes",
+            account_no="112233445501",
+            ifsc_code="IDIB000T012",
+        )
+        current = Student(
+            student_name="Current Year Student",
+            mobile_number="9876500102",
+            college_name="Current College",
+            course="B.Sc",
+            current_year="I",
+            location="Chennai",
+            community="OC",
+            community_certificate_attached="Yes",
+            account_no="112233445502",
+            ifsc_code="SBIN0001234",
+        )
+        db.session.add_all([previous, current])
+        db.session.flush()
+        db.session.add_all(
+            [
+                Application(
+                    sr_no=2025,
+                    student_id=previous.student_id,
+                    scholarship_id=scholarship_id,
+                    academic_year="2025",
+                    application_date=date.today(),
+                ),
+                Application(
+                    sr_no=2026,
+                    student_id=current.student_id,
+                    scholarship_id=scholarship_id,
+                    academic_year="2026",
+                    application_date=date.today(),
+                ),
+            ]
+        )
+        db.session.commit()
+
+    with client.session_transaction() as session:
+        session["latest_uploaded_academic_year"] = "2026"
+
+    reports = client.get("/reports")
+    assert b"Showing records for academic year 2026" in reports.data
+    assert b"Current Year Student" in reports.data
+    assert b"Previous Year Student" not in reports.data
+    assert b"Current College" in reports.data
+    assert b"Previous College" not in reports.data
+
+    exported = client.get("/reports/export/csv")
+    assert b"Current Year Student" in exported.data
+    assert b"Previous Year Student" not in exported.data
+
+    audit = client.get("/api/verification-audit").get_json()
+    assert audit["academic_year"] == "2026"
+    assert audit["summary"]["total_audited"] == 1
+    assert len(audit["records"]) == 1
+    assert audit["records"][0]["student_name"] == "Current Year Student"
+    assert audit["records"][0]["student_id"] != audit["records"][0]["sr_no"]
+    assert audit["records"][0]["sr_no"] == 2026
+
+    visualisations = client.get("/api/verification-audit/visualisations").get_json()
+    assert visualisations["courses"] == [{"course": "B.Sc", "students": 1}]
+    assert visualisations["income_certificates"] == {"yes": 0, "no": 1}
+    verification_page = client.get("/verification")
+    assert b"Showing records for academic year 2026" in verification_page.data
+    assert verification_page.data.count(b'class="report-sort-button"') == 10
+    assert b'data-sort-key="Sr.No."' in verification_page.data
 
 
 def test_reports_certificate_status_tracks_application_approval(client, app_instance):
@@ -1649,8 +2142,8 @@ def test_missing_certificate_pending_and_manual_reject_permission(client):
     csv_res = client.post(
         "/api/applications/upload-csv",
         data={
-            "csv_file": (io.BytesIO(csv_content), "missing_cert.csv"),
-            "academic_year": "II",
+            "csv_file": (io.BytesIO(csv_content), "missing_cert_2025.csv"),
+            "academic_year": "2025",
             "application_status": "Approved",
         },
         content_type="multipart/form-data",

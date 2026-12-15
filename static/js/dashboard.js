@@ -58,16 +58,54 @@
     els.statRejected.textContent = stats.rejected_applications ?? 0;
   }
 
-  async function refreshFilterDropdowns() {
+  function setAcademicYearFilter(year, makeDefault = false) {
+    const select = document.getElementById("filterAcademicYear");
+    const value = year || "";
+    select.value = value;
+    if (makeDefault) {
+      select.dataset.defaultYear = value;
+      [...select.options].forEach((option) => {
+        option.defaultSelected = option.value === value;
+      });
+    }
+  }
+
+  function syncAcademicYearUrl() {
+    const url = new URL(window.location.href);
+    url.searchParams.set(
+      "academic_year",
+      document.getElementById("filterAcademicYear").value
+    );
+    window.history.replaceState({}, "", url);
+  }
+
+  function updateAcademicYearOptions(years, preferredAcademicYear = null) {
+    const select = document.getElementById("filterAcademicYear");
+    const selectedYear = preferredAcademicYear ?? select.value;
+    select.innerHTML = '<option value="">All Years</option>';
+    (years || []).forEach((year) => {
+      const option = document.createElement("option");
+      option.value = year;
+      option.textContent = year;
+      select.appendChild(option);
+    });
+    if ([...select.options].some((option) => option.value === selectedYear)) {
+      select.value = selectedYear;
+    } else {
+      select.value = select.dataset.defaultYear || "";
+    }
+  }
+
+  async function refreshFilterDropdowns(preferredAcademicYear = null) {
     try {
       const data = await apiFetch("/api/filters/options");
       const deptSelect = document.getElementById("filterDepartment");
       const locSelect = document.getElementById("filterLocation");
       const collegeList = document.getElementById("collegeOptions");
-      const yearSelect = document.getElementById("filterAcademicYear");
       const scholarshipSelects = [
-        { element: document.getElementById("nsScholarship"), placeholder: "Select a scheme..." },
-        { element: document.getElementById("csvDefaultScholarship"), placeholder: null },
+        { element: document.getElementById("nsScholarship"), placeholder: "Unassigned — assign later" },
+        { element: document.getElementById("csvDefaultScholarship"), placeholder: "Unassigned — assign later" },
+        { element: document.getElementById("formScholarshipId"), placeholder: "Unassigned" },
       ];
 
       const currentDept = deptSelect.value;
@@ -101,15 +139,7 @@
         });
       }
 
-      const currentYear = yearSelect.value;
-      yearSelect.innerHTML = '<option value="">All Years</option>';
-      ["I", "II", "III", "IV", "V", "VI"].forEach((year) => {
-        const opt = document.createElement("option");
-        opt.value = year;
-        opt.textContent = year;
-        yearSelect.appendChild(opt);
-      });
-      yearSelect.value = currentYear;
+      updateAcademicYearOptions(data.academic_years, preferredAcademicYear);
 
       scholarshipSelects.forEach(({ element, placeholder }) => {
         if (!element) return;
@@ -330,7 +360,7 @@
                   <div class="detail-section-body">
                     <div class="detail-kv"><span class="detail-key">Application ID</span><span class="detail-val fw-bold">APP-${String(app.application_id).padStart(4, "0")}</span></div>
                     <div class="detail-kv"><span class="detail-key">Sr.No.</span><span class="detail-val">${escapeHtml(app.sr_no ?? "-")}</span></div>
-                    <div class="detail-kv"><span class="detail-key">Scholarship Name</span><span class="detail-val fw-semibold">${escapeHtml(sch.scholarship_name)}</span></div>
+                    <div class="detail-kv"><span class="detail-key">Scholarship Name</span><span class="detail-val fw-semibold">${escapeHtml(sch.scholarship_name || "Unassigned")}</span></div>
                     <div class="detail-kv"><span class="detail-key">Academic Year</span><span class="detail-val">${escapeHtml(app.academic_year)}</span></div>
                     <div class="detail-kv"><span class="detail-key">Application Date</span><span class="detail-val">${escapeHtml(app.application_date)}</span></div>
                     <div class="detail-kv"><span class="detail-key">Scholarship Amount</span><span class="detail-val">${formatCurrency(app.scholarship_amount)}</span></div>
@@ -589,20 +619,34 @@
   // Event Listeners
   els.filterForm.addEventListener("submit", (e) => {
     e.preventDefault();
+    syncAcademicYearUrl();
+    fetchApplications();
+  });
+
+  document.getElementById("filterAcademicYear").addEventListener("change", () => {
+    syncAcademicYearUrl();
     fetchApplications();
   });
 
   document.getElementById("btnReset").addEventListener("click", () => {
     els.filterForm.reset();
+    setAcademicYearFilter(
+      document.getElementById("filterAcademicYear").dataset.defaultYear
+    );
     els.quickSearch.value = "";
+    syncAcademicYearUrl();
     fetchApplications();
   });
 
   document.querySelectorAll(".stat-card[data-status]").forEach((card) => {
     const showStatusApplications = () => {
+      const selectedAcademicYear =
+        document.getElementById("filterAcademicYear").value;
       els.filterForm.reset();
+      setAcademicYearFilter(selectedAcademicYear);
       els.quickSearch.value = "";
       document.getElementById("filterStatus").value = card.dataset.status;
+      syncAcademicYearUrl();
       fetchApplications();
 
       document.getElementById("applicationsTable").scrollIntoView({
@@ -697,8 +741,46 @@
     await refreshFilterDropdowns();
     document.getElementById("uploadCsvForm").reset();
     document.getElementById("csvUploadAlert").classList.add("d-none");
+    updateCsvAcademicYearFromFilename();
     modals.csv.show();
   });
+
+  function updateCsvAcademicYearFromFilename() {
+    const fileInput = document.getElementById("csvFileInput");
+    const academicYearInput = document.getElementById("csvAcademicYear");
+    const preview = document.getElementById("csvYearPreview");
+    const uploadButton = document.getElementById("btnUploadCsv");
+    const alertBox = document.getElementById("csvUploadAlert");
+    const file = fileInput.files[0];
+
+    academicYearInput.value = "";
+    uploadButton.disabled = true;
+    if (!file) {
+      preview.textContent = "Upload a file named filename_YYYY.csv to detect its year.";
+      return null;
+    }
+
+    const match = file.name.match(/^.+_(\d{4})\.(?:csv|xlsx)$/i);
+    if (!match) {
+      preview.textContent = "Academic year could not be extracted from this filename.";
+      alertBox.textContent =
+        "Use a filename ending in _YYYY.csv or _YYYY.xlsx, for example scholarship_2026.csv.";
+      alertBox.classList.remove("d-none");
+      return null;
+    }
+
+    const extractedYear = match[1];
+    academicYearInput.value = extractedYear;
+    preview.textContent =
+      `Academic year ${extractedYear} was extracted from ${file.name}. All imported rows will use this year.`;
+    uploadButton.disabled = false;
+    alertBox.classList.add("d-none");
+    return extractedYear;
+  }
+
+  document
+    .getElementById("csvFileInput")
+    .addEventListener("change", updateCsvAcademicYearFromFilename);
 
   document.getElementById("btnExportExcel").addEventListener("click", () => {
     const qs = buildQueryParams();
@@ -731,7 +813,13 @@
     e.preventDefault();
     const alertBox = document.getElementById("csvUploadAlert");
     alertBox.classList.add("d-none");
+    const extractedYear = updateCsvAcademicYearFromFilename();
+    if (!extractedYear) {
+      alertBox.classList.remove("d-none");
+      return;
+    }
     const formData = new FormData(e.target);
+    formData.set("academic_year", extractedYear);
 
     try {
       const data = await apiFetch("/api/applications/upload-csv", {
@@ -740,7 +828,13 @@
       });
       modals.csv.hide();
       showToast(data.message, "success");
-      await refreshFilterDropdowns();
+      await refreshFilterDropdowns(data.academic_year);
+      updateAcademicYearOptions(data.academic_years, data.academic_year);
+      setAcademicYearFilter(data.academic_year, true);
+      els.filterForm.reset();
+      els.quickSearch.value = "";
+      setAcademicYearFilter(data.academic_year);
+      syncAcademicYearUrl();
       await fetchApplications();
       await refreshLatestImportAction();
     } catch (err) {

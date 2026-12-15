@@ -6,7 +6,8 @@ from flask import Blueprint, jsonify, render_template, request
 from flask_login import current_user, login_required
 from sqlalchemy import case, func
 
-from models import Student, VerificationHistory, db
+from models import Application, Student, VerificationHistory, db
+from routes.helpers import get_current_academic_year
 
 verification_bp = Blueprint("verification", __name__)
 
@@ -123,10 +124,17 @@ def _student_issues(student):
     return found
 
 
-def _duplicate_groups(students):
+def _duplicate_groups(students, academic_year=None):
     groups = defaultdict(set)
     for student in students:
-        applications = student.applications or [None]
+        applications = [
+            application
+            for application in student.applications
+            if academic_year is None or application.academic_year == academic_year
+        ]
+        if academic_year is not None and not applications:
+            continue
+        applications = applications or [None]
         for application in applications:
             percentage_grade = ""
             if application:
@@ -158,8 +166,8 @@ def _duplicate_groups(students):
     return [student_ids for student_ids in groups.values() if len(student_ids) > 1]
 
 
-def _duplicate_student_ids(students):
-    return set().union(*_duplicate_groups(students))
+def _duplicate_student_ids(students, academic_year=None):
+    return set().union(*_duplicate_groups(students, academic_year))
 
 
 def _students_awaiting_revalidation():
@@ -191,11 +199,21 @@ def _masked_account(value):
     return f"••••{normalized[-4:]}" if len(normalized) > 4 else "••••"
 
 
-def _verification_results():
-    students = Student.query.order_by(Student.student_id.asc()).all()
-    awaiting_revalidation = _students_awaiting_revalidation()
+def _verification_results(academic_year=None):
+    if academic_year is None:
+        academic_year = get_current_academic_year()
+    student_query = Student.query
+    if academic_year:
+        student_query = student_query.filter(
+            Student.applications.any(Application.academic_year == academic_year)
+        )
+    students = student_query.order_by(Student.student_id.asc()).all()
+    visible_student_ids = {student.student_id for student in students}
+    awaiting_revalidation = _students_awaiting_revalidation().intersection(
+        visible_student_ids
+    )
     issue_map = {student.student_id: _student_issues(student) for student in students}
-    for student_id in _duplicate_student_ids(students):
+    for student_id in _duplicate_student_ids(students, academic_year):
         issue_map[student_id].append("duplicate")
 
     for student_id, codes in issue_map.items():
@@ -207,9 +225,26 @@ def _verification_results():
     records = []
     for student in students:
         codes = issue_map[student.student_id]
+        applications = [
+            application
+            for application in student.applications
+            if academic_year is None or application.academic_year == academic_year
+        ]
+        latest_application = max(
+            applications,
+            key=lambda application: application.application_id,
+            default=None,
+        )
         records.append(
             {
                 "student_id": student.student_id,
+                "sr_no": (
+                    latest_application.sr_no
+                    if latest_application and latest_application.sr_no is not None
+                    else latest_application.application_id
+                    if latest_application
+                    else None
+                ),
                 "status": (
                     "needs_review"
                     if codes or student.student_id in awaiting_revalidation
@@ -284,6 +319,7 @@ def _results_payload(selected_filter="all"):
         "summary": summary,
         "total": counts[selected_filter],
         "selected_filter": selected_filter,
+        "academic_year": get_current_academic_year(),
     }, students, issue_map
 
 
@@ -303,7 +339,11 @@ def _record_history(student_id, issue, action, previous_value=None, corrected_va
 @verification_bp.route("/verification")
 @login_required
 def index():
-    return render_template("verification.html", verification_filters=FILTERS)
+    return render_template(
+        "verification.html",
+        verification_filters=FILTERS,
+        academic_year=get_current_academic_year(),
+    )
 
 
 @verification_bp.route("/api/verification-audit")
@@ -343,11 +383,12 @@ def api_merge_duplicate_students():
     if len(selected_students) != len(selected_ids):
         return jsonify({"error": "One or more selected student records were not found."}), 404
 
+    academic_year = get_current_academic_year()
     all_students = Student.query.order_by(Student.student_id.asc()).all()
     duplicate_group = next(
         (
             group
-            for group in _duplicate_groups(all_students)
+            for group in _duplicate_groups(all_students, academic_year)
             if selected_ids.issubset(group)
         ),
         None,
@@ -464,18 +505,23 @@ def api_merge_duplicate_students():
 @verification_bp.route("/api/verification-audit/visualisations")
 @login_required
 def api_verification_visualisations():
+    academic_year = get_current_academic_year()
     course_value = func.coalesce(
         func.nullif(func.trim(Student.course), ""),
         func.nullif(func.trim(Student.degree), ""),
         func.nullif(func.trim(Student.department), ""),
         "Not specified",
     )
-    course_rows = (
-        db.session.query(
+    course_query = db.session.query(
             course_value.label("course"),
             func.count(Student.student_id).label("student_count"),
         )
-        .group_by(course_value)
+    if academic_year:
+        course_query = course_query.filter(
+            Student.applications.any(Application.academic_year == academic_year)
+        )
+    course_rows = (
+        course_query.group_by(course_value)
         .order_by(course_value.asc())
         .all()
     )
@@ -484,13 +530,15 @@ def api_verification_visualisations():
         func.trim(func.coalesce(Student.income_certificate_attached, ""))
     )
     income_is_yes = income_status.in_(("yes", "y", "true", "1"))
-    income_counts = (
-        db.session.query(
+    income_query = db.session.query(
             func.coalesce(func.sum(case((income_is_yes, 1), else_=0)), 0),
             func.count(Student.student_id),
         )
-        .one()
-    )
+    if academic_year:
+        income_query = income_query.filter(
+            Student.applications.any(Application.academic_year == academic_year)
+        )
+    income_counts = income_query.one()
     yes_count, total_count = (int(value or 0) for value in income_counts)
     return jsonify(
         {
@@ -536,6 +584,8 @@ def api_editable_student(student_id):
 def api_verify_student(student_id):
     db.get_or_404(Student, student_id)
     _, _, issue_map, _, _ = _verification_results()
+    if student_id not in issue_map:
+        return jsonify({"error": "Student is not in the current academic year."}), 404
     current_issues = [ISSUES[code] for code in issue_map[student_id]]
     _record_history(
         student_id,
@@ -558,6 +608,8 @@ def api_verify_student(student_id):
 def api_revalidate_student(student_id):
     db.get_or_404(Student, student_id)
     _, _, issue_map, _, _ = _verification_results()
+    if student_id not in issue_map:
+        return jsonify({"error": "Student is not in the current academic year."}), 404
     current_issues = [ISSUES[code] for code in issue_map[student_id]]
     if current_issues:
         return jsonify(

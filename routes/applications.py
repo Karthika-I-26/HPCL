@@ -19,6 +19,7 @@ from routes.helpers import (
     EXCEL_COLUMNS,
     delete_upload_file,
     get_dashboard_statistics,
+    get_available_academic_years,
     has_missing_certificate,
     is_truthy_flag,
     safe_resolve_upload,
@@ -133,8 +134,12 @@ def _query_filtered_applications(args):
     sort_by = (args.get("sort_by") or "sr_no").strip()
     sort_dir = (args.get("sort_dir") or "asc").strip().lower()
 
-    query = Application.query.join(Student, Application.student_id == Student.student_id).join(
-        Scholarship, Application.scholarship_id == Scholarship.scholarship_id
+    query = (
+        Application.query.join(
+            Student, Application.student_id == Student.student_id
+        ).outerjoin(
+            Scholarship, Application.scholarship_id == Scholarship.scholarship_id
+        )
     )
 
     if student_name:
@@ -239,7 +244,7 @@ def api_list_applications():
         {
             "applications": [app_obj.to_dict() for app_obj in applications],
             "total_filtered": len(applications),
-            "stats": get_dashboard_statistics(),
+            "stats": get_dashboard_statistics(request.args.get("academic_year") or None),
         }
     )
 
@@ -416,20 +421,32 @@ def api_upload_csv():
     if not file_obj or not file_obj.filename:
         return jsonify({"error": "Please select a CSV or Excel (.xlsx) file to upload."}), 400
 
+    filename = file_obj.filename.replace("\\", "/").rsplit("/", 1)[-1]
+    year_match = re.fullmatch(r".+_(\d{4})\.(?:csv|xlsx)", filename, re.IGNORECASE)
+    if not year_match:
+        return (
+            jsonify(
+                {
+                    "error": (
+                        "The filename must end with _YYYY.csv (or _YYYY.xlsx), "
+                        "for example scholarship_2026.csv."
+                    )
+                }
+            ),
+            400,
+        )
+    extracted_year = year_match.group(1)
+
     rows, parse_err = _read_tabular_rows(file_obj)
     if parse_err:
         return jsonify({"error": parse_err}), 400
 
-    default_sch_id = request.form.get("scholarship_id")
-    default_scholarship = (
-        db.session.get(Scholarship, int(default_sch_id))
-        if default_sch_id and str(default_sch_id).isdigit()
-        else Scholarship.query.order_by(Scholarship.scholarship_id.asc()).first()
-    )
-    if not default_scholarship:
-        return jsonify({"error": "No scholarship scheme found. Please create a scholarship scheme first."}), 400
+    default_sch_id = (request.form.get("scholarship_id") or "").strip()
+    default_scholarship = None
+    if default_sch_id.isdigit():
+        default_scholarship = db.session.get(Scholarship, int(default_sch_id))
 
-    default_year = (request.form.get("academic_year") or "I").strip()
+    default_year = extracted_year
     default_status = (request.form.get("application_status") or "Pending").strip()
     if default_status not in ALLOWED_STATUSES:
         default_status = "Pending"
@@ -445,34 +462,42 @@ def api_upload_csv():
 
     for idx, row in enumerate(rows, start=1):
         row_num = row.get("_row_num", idx + 1)
-        if not row.get("sr_no"):
-            row["sr_no"] = str(idx)
+        raw_sr_no = str(row.get("sr_no") or "").strip()
+        try:
+            sr_number = int(raw_sr_no)
+        except ValueError:
+            sr_number = 0
+        row["sr_no"] = (
+            str(sr_number)
+            if 0 < sr_number <= 2_147_483_647
+            else str(idx)
+        )
 
-        student_cleaned, st_errs = validate_student_data(row)
-        if st_errs:
-            row_errors.append(f"Row {row_num}: {' '.join(st_errs)}")
-            continue
+        student_cleaned, _ = validate_student_data(row, strict=False)
 
         row_sch_name = (row.get("scholarship_name") or "").strip().lower()
-        sch = scholarship_by_name.get(row_sch_name, default_scholarship)
+        if row_sch_name:
+            sch = scholarship_by_name.get(row_sch_name, default_scholarship)
+        else:
+            sch = default_scholarship
         row_status = row.get("application_status")
         effective_status = (
-            row_status if row_status in ("Pending", "Approved") else default_status
+            row_status if row_status in ALLOWED_STATUSES else default_status
         )
-        if effective_status == "Rejected":
-            effective_status = "Pending"
         if has_missing_certificate(student_cleaned):
             effective_status = "Pending"
 
         app_payload = {
             "sr_no": row.get("sr_no"),
-            "scholarship_id": sch.scholarship_id,
-            "academic_year": row.get("academic_year") or default_year,
+            "scholarship_id": sch.scholarship_id if sch else None,
+            "academic_year": default_year,
             "application_date": date.today().isoformat(),
             "percentage_grade": row.get("percentage_grade") or "0",
             "application_status": effective_status,
         }
-        app_cleaned, app_errs = validate_application_data(app_payload)
+        app_cleaned, app_errs = validate_application_data(
+            app_payload, enforce_grade_range=False
+        )
         if app_errs:
             row_errors.append(f"Row {row_num}: {' '.join(app_errs)}")
             continue
@@ -490,11 +515,15 @@ def api_upload_csv():
             db.session.add(student)
             db.session.flush()
 
-        existing_app = Application.query.filter_by(
-            student_id=student.student_id,
-            scholarship_id=sch.scholarship_id,
-            academic_year=app_cleaned["academic_year"],
-        ).first()
+        existing_app = (
+            Application.query.filter_by(
+                student_id=student.student_id,
+                scholarship_id=sch.scholarship_id,
+                academic_year=app_cleaned["academic_year"],
+            ).first()
+            if sch
+            else None
+        )
         if existing_app:
             for field, val in app_cleaned.items():
                 setattr(existing_app, field, val)
@@ -507,20 +536,25 @@ def api_upload_csv():
             imported_application_ids.append(application.application_id)
             created_count += 1
 
-    if created_count == 0 and updated_count == 0 and row_errors:
+    if row_errors:
         db.session.rollback()
         return jsonify({"error": row_errors[0], "errors": row_errors}), 400
 
     db.session.commit()
     session["latest_import_application_ids"] = imported_application_ids
+    session["latest_uploaded_academic_year"] = default_year
     return jsonify(
         {
-            "message": f"CSV import complete: {created_count} added, {updated_count} updated"
-            + (f", {len(row_errors)} skipped." if row_errors else "."),
+            "message": (
+                f"Academic year {default_year} imported successfully: "
+                f"{created_count} added, {updated_count} updated."
+            ),
             "created_count": created_count,
             "updated_count": updated_count,
-            "errors": row_errors,
-            "stats": get_dashboard_statistics(),
+            "academic_year": default_year,
+            "errors": [],
+            "academic_years": get_available_academic_years(),
+            "stats": get_dashboard_statistics(default_year),
         }
     )
 
@@ -787,10 +821,6 @@ def api_create_application():
         db.session.flush()
         created_new_student = True
 
-    if not payload.get("scholarship_id"):
-        default_sch = Scholarship.query.order_by(Scholarship.scholarship_id.asc()).first()
-        if default_sch:
-            payload["scholarship_id"] = str(default_sch.scholarship_id)
     if not payload.get("academic_year"):
         payload["academic_year"] = "I"
 
@@ -808,28 +838,33 @@ def api_create_application():
     if has_missing_certificate(student):
         app_cleaned["application_status"] = "Pending"
 
-    scholarship = db.session.get(Scholarship, app_cleaned["scholarship_id"])
-    if not scholarship:
+    scholarship = (
+        db.session.get(Scholarship, app_cleaned["scholarship_id"])
+        if app_cleaned["scholarship_id"] is not None
+        else None
+    )
+    if app_cleaned["scholarship_id"] is not None and not scholarship:
         if created_new_student:
             db.session.rollback()
         return jsonify({"error": "Selected scholarship scheme does not exist."}), 404
 
-    duplicate = Application.query.filter_by(
-        student_id=student.student_id,
-        scholarship_id=scholarship.scholarship_id,
-        academic_year=app_cleaned["academic_year"],
-    ).first()
-    if duplicate:
-        if created_new_student:
-            db.session.rollback()
-        return (
-            jsonify(
-                {
-                    "error": f"Duplicate application prevented: {student.student_name} has already applied for '{scholarship.scholarship_name}' in {app_cleaned['academic_year']}."
-                }
-            ),
-            409,
-        )
+    if scholarship:
+        duplicate = Application.query.filter_by(
+            student_id=student.student_id,
+            scholarship_id=scholarship.scholarship_id,
+            academic_year=app_cleaned["academic_year"],
+        ).first()
+        if duplicate:
+            if created_new_student:
+                db.session.rollback()
+            return (
+                jsonify(
+                    {
+                        "error": f"Duplicate application prevented: {student.student_name} has already applied for '{scholarship.scholarship_name}' in {app_cleaned['academic_year']}."
+                    }
+                ),
+                409,
+            )
 
     application = Application(student_id=student.student_id, **app_cleaned)
     db.session.add(application)
@@ -908,7 +943,7 @@ def api_update_application(application_id: int):
             )
             setattr(student, field, value)
 
-    if not payload.get("scholarship_id"):
+    if "scholarship_id" not in payload:
         payload["scholarship_id"] = str(application.scholarship_id)
     if not payload.get("academic_year"):
         payload["academic_year"] = application.academic_year
@@ -936,27 +971,32 @@ def api_update_application(application_id: int):
     if has_missing_certificate(student) and app_cleaned["application_status"] != "Rejected":
         app_cleaned["application_status"] = "Pending"
 
-    scholarship = db.session.get(Scholarship, app_cleaned["scholarship_id"])
-    if not scholarship:
+    scholarship = (
+        db.session.get(Scholarship, app_cleaned["scholarship_id"])
+        if app_cleaned["scholarship_id"] is not None
+        else None
+    )
+    if app_cleaned["scholarship_id"] is not None and not scholarship:
         db.session.rollback()
         return jsonify({"error": "Selected scholarship scheme does not exist."}), 404
 
-    duplicate = Application.query.filter(
-        Application.student_id == student.student_id,
-        Application.scholarship_id == scholarship.scholarship_id,
-        Application.academic_year == app_cleaned["academic_year"],
-        Application.application_id != application.application_id,
-    ).first()
-    if duplicate:
-        db.session.rollback()
-        return (
-            jsonify(
-                {
-                    "error": f"Another application already exists for {student.student_name}, '{scholarship.scholarship_name}', and {app_cleaned['academic_year']}."
-                }
-            ),
-            409,
-        )
+    if scholarship:
+        duplicate = Application.query.filter(
+            Application.student_id == student.student_id,
+            Application.scholarship_id == scholarship.scholarship_id,
+            Application.academic_year == app_cleaned["academic_year"],
+            Application.application_id != application.application_id,
+        ).first()
+        if duplicate:
+            db.session.rollback()
+            return (
+                jsonify(
+                    {
+                        "error": f"Another application already exists for {student.student_name}, '{scholarship.scholarship_name}', and {app_cleaned['academic_year']}."
+                    }
+                ),
+                409,
+            )
 
     for field, value in app_cleaned.items():
         setattr(application, field, value)

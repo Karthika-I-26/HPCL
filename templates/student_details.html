@@ -82,7 +82,7 @@
     <div class="ssms-panel-header">
       <div>
         <i class="bi bi-award-fill me-1"></i>
-        <strong>{{ app.scholarship.scholarship_name }}</strong> ({{ app.academic_year }})
+        <strong>{{ app.scholarship.scholarship_name if app.scholarship else 'Unassigned' }}</strong> ({{ app.academic_year }})
       </div>
       <div class="d-flex align-items-center gap-2">
         {% if app.application_status == 'Approved' %}
@@ -105,10 +105,10 @@
               <span><i class="bi bi-award me-1"></i> C. Scholarship Information</span>
             </div>
             <div class="detail-section-body">
-              <div class="detail-kv"><span class="detail-key">Scholarship Name</span><span class="detail-val fw-semibold">{{ app.scholarship.scholarship_name }}</span></div>
+              <div class="detail-kv"><span class="detail-key">Scholarship Name</span><span class="detail-val fw-semibold">{{ app.scholarship.scholarship_name if app.scholarship else 'Unassigned' }}</span></div>
               <div class="detail-kv"><span class="detail-key">Sr.No.</span><span class="detail-val fw-bold">{{ app.sr_no or loop.index }}</span></div>
               <div class="detail-kv"><span class="detail-key">Application Date</span><span class="detail-val">{{ app.application_date }}</span></div>
-              <div class="detail-kv"><span class="detail-key">Scholarship Category</span><span class="detail-val">{{ app.scholarship.scholarship_category }}</span></div>
+              <div class="detail-kv"><span class="detail-key">Scholarship Category</span><span class="detail-val">{{ app.scholarship.scholarship_category if app.scholarship else 'Not assigned yet' }}</span></div>
               <div class="detail-kv">
                 <span class="detail-key">Scholarship Amount</span>
                 <span class="detail-val">

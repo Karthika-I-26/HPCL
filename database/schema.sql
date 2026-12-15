@@ -73,7 +73,7 @@ CREATE TABLE IF NOT EXISTS applications (
     application_id INT AUTO_INCREMENT PRIMARY KEY,
     sr_no INT NULL,
     student_id INT NOT NULL,
-    scholarship_id INT NOT NULL,
+    scholarship_id INT NULL,
     academic_year VARCHAR(20) NOT NULL,
     application_date DATE NOT NULL,
     scholarship_amount DECIMAL(12, 2) NULL,

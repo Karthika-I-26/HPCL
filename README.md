@@ -4,7 +4,9 @@ A full-stack web application built with **Python Flask**, **Flask-SQLAlchemy**, 
 
 ## Features
 
-- **Admin Authentication**: Secure login/logout with Werkzeug password hashing and session-based CSRF protection.
+- **Admin Authentication**: Secure login/logout with Werkzeug password hashing and session-based CSRF protection. Administrators can create additional administrator accounts from the Administrators page; each account signs in through the same `/login` page with its own username and password.
+- **Scholarship Assignment**: New and imported applications remain unassigned by default. An administrator can select a scholarship while creating an application or assign/change it later from the edit form.
+- **Academic Year Imports & Filtering**: CSV uploads derive their required academic year from a `filename_YYYY.csv` suffix. The dashboard defaults to the latest uploaded year, supports filtering across stored years, scopes statistics, and exports only the selected year.
 - **College Portal**: Administrators can create unique college logins. The separate `/college/login` portal shows each college's own existing applications, current Admin statuses, and an auto-refreshing approval/rejection/correction chart.
 - **Dynamic Dashboard Statistics**: Total, Approved, Pending, and Rejected application counts queried live from the database.
 - **Reports & Analytics**: View current application status, scholarship, and academic-year insights, and download previously exported Excel reports with their filter and row-count details.

@@ -18,7 +18,8 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 from sqlalchemy import func, or_
 
-from models import ExportReport, Student, db
+from models import Application, ExportReport, Student, db
+from routes.helpers import get_current_academic_year
 
 reports_bp = Blueprint("reports", __name__)
 
@@ -55,8 +56,12 @@ REPORT_COLUMNS = [
 ]
 
 
-def _certificate_report_status(student):
-    applications = student.applications
+def _certificate_report_status(student, academic_year=None):
+    applications = [
+        application
+        for application in student.applications
+        if academic_year is None or application.academic_year == academic_year
+    ]
     if any(
         application.application_status == "Approved" for application in applications
     ):
@@ -64,11 +69,11 @@ def _certificate_report_status(student):
     return "Pending"
 
 
-def _report_value(student, field):
+def _report_value(student, field, academic_year=None):
     if field == "course":
         return student.course or student.degree or ""
     if field in {"income_certificate_attached", "community_certificate_attached"}:
-        return _certificate_report_status(student)
+        return _certificate_report_status(student, academic_year)
     return getattr(student, field) or ""
 
 
@@ -79,11 +84,18 @@ def _report_filters():
         "college": request.args.get("college", "").strip(),
         "course": request.args.get("course", "").strip(),
         "location": request.args.get("location", "").strip(),
+        "academic_year": get_current_academic_year(),
     }
 
 
 def _matching_students(filters):
     query = Student.query
+    if filters["academic_year"]:
+        query = query.filter(
+            Student.applications.any(
+                Application.academic_year == filters["academic_year"]
+            )
+        )
     if filters["keyword"]:
         pattern = f"%{filters['keyword']}%"
         query = query.filter(
@@ -116,10 +128,10 @@ def _student_report_data(filters):
     certificate_statuses = {
         student.student_id: {
             "income_certificate_attached": _certificate_report_status(
-                student
+                student, filters["academic_year"]
             ),
             "community_certificate_attached": _certificate_report_status(
-                student
+                student, filters["academic_year"]
             ),
         }
         for student in students
@@ -142,6 +154,10 @@ def _student_report_data(filters):
             application
             for application in student.applications
             if application.sr_no is not None
+            and (
+                filters["academic_year"] is None
+                or application.academic_year == filters["academic_year"]
+            )
         ]
         latest_uploaded_application = max(
             uploaded_applications,
@@ -177,14 +193,15 @@ def _student_report_data(filters):
     }
 
 
-def _distinct_values(column):
+def _distinct_values(column, academic_year=None):
+    query = db.session.query(column).filter(column.isnot(None), column != "")
+    if academic_year:
+        query = query.filter(
+            Student.applications.any(Application.academic_year == academic_year)
+        )
     return [
         value
-        for (value,) in db.session.query(column)
-        .filter(column.isnot(None), column != "")
-        .distinct()
-        .order_by(column.asc())
-        .all()
+        for (value,) in query.distinct().order_by(column.asc()).all()
     ]
 
 
@@ -199,9 +216,11 @@ def index():
         filters=filters,
         report=report,
         total=len(report["students"]),
-        colleges=_distinct_values(Student.college_name),
-        courses=_distinct_values(func.coalesce(Student.course, Student.degree)),
-        locations=_distinct_values(Student.location),
+        colleges=_distinct_values(Student.college_name, filters["academic_year"]),
+        courses=_distinct_values(
+            func.coalesce(Student.course, Student.degree), filters["academic_year"]
+        ),
+        locations=_distinct_values(Student.location, filters["academic_year"]),
         report_types=REPORT_TYPES,
         exports=exports,
     )
@@ -219,7 +238,7 @@ def export_report(export_format: str):
         [
             report["serial_numbers"][student.student_id]
             if field == "sr_no"
-            else _report_value(student, field)
+            else _report_value(student, field, filters["academic_year"])
             for _, field in REPORT_COLUMNS
         ]
         for student in report["students"]

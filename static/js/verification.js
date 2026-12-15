@@ -10,10 +10,62 @@
   const duplicateMergeControls = document.getElementById("duplicateMergeControls");
   const selectedDuplicateIds = new Set();
   let selectedFilter = "all";
+  let currentRecords = [];
   let visibleDuplicateRecords = [];
   let requestSequence = 0;
+  let sortKey = null;
+  let sortDirection = "asc";
+  const sortCollator = new Intl.Collator(undefined, {
+    numeric: true,
+    sensitivity: "base",
+  });
+
+  function getSortValue(record, key) {
+    if (key === "Status") {
+      return record.status === "valid" ? "VALID" : "NEEDS REVIEW";
+    }
+    if (key === "Detected Issues") return record.issues.join(", ");
+    const values = {
+      "Sr.No.": record.sr_no,
+      "Student Name": record.student_name,
+      College: record.college_name,
+      Location: record.location,
+      Course: record.course,
+      "Account (Masked)": record.account_masked,
+      "IFSC Code": record.ifsc_code,
+      Mobile: record.mobile_number,
+    };
+    return values[key] ?? "";
+  }
+
+  function updateSortIndicators() {
+    document.querySelectorAll(".report-sort-button[data-sort-key]").forEach((button) => {
+      const active = button.dataset.sortKey === sortKey;
+      const header = button.closest("th");
+      const icon = button.querySelector("i");
+      header.setAttribute(
+        "aria-sort",
+        active ? (sortDirection === "asc" ? "ascending" : "descending") : "none"
+      );
+      icon.className = active
+        ? (sortDirection === "asc" ? "bi bi-sort-up" : "bi bi-sort-down")
+        : "bi bi-arrow-down-up";
+    });
+  }
+
+  function sortRecords(records) {
+    if (!sortKey) return records;
+    return [...records].sort((left, right) => {
+      const comparison = sortCollator.compare(
+        String(getSortValue(left, sortKey) ?? ""),
+        String(getSortValue(right, sortKey) ?? "")
+      );
+      return sortDirection === "asc" ? comparison : -comparison;
+    });
+  }
 
   function renderRecords(records) {
+    records = sortRecords(records);
     visibleDuplicateRecords = selectedFilter === "duplicates" ? records : [];
     const visibleIds = new Set(visibleDuplicateRecords.map((record) => record.student_id));
     selectedDuplicateIds.forEach((studentId) => {
@@ -56,7 +108,7 @@
                    ${selectedDuplicateIds.has(record.student_id) ? "checked" : ""}
                    aria-label="Select duplicate student ${escapeHtml(record.student_name)}">
           </td>
-          <td class="text-muted">${record.student_id}</td>
+          <td class="text-muted">${escapeHtml(record.sr_no ?? "—")}</td>
           <td><span class="badge ${valid ? "text-bg-success" : "text-bg-danger"}">${valid ? "VALID" : "NEEDS REVIEW"}</span></td>
           <td class="fw-semibold">${escapeHtml(record.student_name)}</td>
           <td>${escapeHtml(record.college_name)}</td>
@@ -102,6 +154,7 @@
     if (filter !== selectedFilter) selectedDuplicateIds.clear();
     selectedFilter = filter;
     const sequence = ++requestSequence;
+    currentRecords = [];
     visibleDuplicateRecords = [];
     syncDuplicateSelection();
     tableBody.innerHTML = '<tr><td colspan="12" class="text-center text-muted py-4">Loading student validation results…</td></tr>';
@@ -110,7 +163,8 @@
       if (sequence !== requestSequence) return;
       updateRecordTotal(payload.summary);
       updateFilterCounts(payload.counts);
-      renderRecords(payload.records);
+      currentRecords = payload.records;
+      renderRecords(currentRecords);
       document.getElementById("verification-result-count").textContent =
         `${payload.total} matching record${payload.total === 1 ? "" : "s"}`;
       document.querySelectorAll("[data-audit-filter]").forEach((button) => {
@@ -191,6 +245,19 @@
 
   document.querySelectorAll("[data-audit-filter]").forEach((button) => {
     button.addEventListener("click", () => loadAudit(button.dataset.auditFilter));
+  });
+
+  document.querySelectorAll(".report-sort-button[data-sort-key]").forEach((button) => {
+    button.addEventListener("click", () => {
+      if (sortKey === button.dataset.sortKey) {
+        sortDirection = sortDirection === "asc" ? "desc" : "asc";
+      } else {
+        sortKey = button.dataset.sortKey;
+        sortDirection = "asc";
+      }
+      updateSortIndicators();
+      renderRecords(currentRecords);
+    });
   });
 
   tableBody.addEventListener("change", (event) => {
