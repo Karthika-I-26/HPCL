@@ -7,18 +7,11 @@
   const editModal = new bootstrap.Modal(document.getElementById("verificationEditModal"));
   const historyModal = new bootstrap.Modal(document.getElementById("verificationHistoryModal"));
   const editForm = document.getElementById("verificationEditForm");
-  const visualisations = document.getElementById("verificationVisualisations");
-  const courseChart = document.getElementById("courseDistributionChart");
-  const incomeChart = document.getElementById("incomeCertificateChart");
-  const incomeLegend = document.getElementById("incomeCertificateLegend");
   const duplicateMergeControls = document.getElementById("duplicateMergeControls");
   const selectedDuplicateIds = new Set();
   let selectedFilter = "all";
   let visibleDuplicateRecords = [];
   let requestSequence = 0;
-  let analyticsTimer = null;
-  let analyticsLoading = false;
-  let analyticsRefreshPending = false;
 
   function renderRecords(records) {
     visibleDuplicateRecords = selectedFilter === "duplicates" ? records : [];
@@ -40,8 +33,21 @@
     tableBody.innerHTML = records.map((record) => {
       const issues = record.issues.length
         ? record.issues.map((issue) => `<span class="badge verification-issue-badge">${escapeHtml(issue)}</span>`).join(" ")
-        : '<span class="text-success small fw-semibold">No issues detected</span>';
+        : record.awaiting_revalidation
+          ? '<span class="text-warning small fw-semibold">Revalidation pending</span>'
+          : '<span class="text-success small fw-semibold">No issues detected</span>';
       const valid = record.status === "valid";
+      const revalidationReady = record.awaiting_revalidation && !record.issues.length;
+      const actions = [
+        ...(revalidationReady
+          ? [`<button type="button" class="btn btn-outline-warning btn-sm" data-verification-action="revalidate" data-student-id="${record.student_id}" title="Revalidate record"><i class="bi bi-arrow-repeat"></i> Revalidate</button>`]
+          : [
+              ...(!record.awaiting_revalidation ? [`<a class="btn btn-outline-primary btn-sm" href="/students/${record.student_id}" title="View complete student information"><i class="bi bi-eye"></i> View</a>`] : []),
+              `<button type="button" class="btn btn-outline-secondary btn-sm" data-verification-action="edit" data-student-id="${record.student_id}" title="Edit or correct record"><i class="bi bi-pencil-square"></i> Edit</button>`,
+              ...(!valid ? [`<button type="button" class="btn btn-outline-warning btn-sm" data-verification-action="revalidate" data-student-id="${record.student_id}" title="Edit and resolve all issues before revalidating" disabled><i class="bi bi-arrow-repeat"></i> Revalidate</button>`] : []),
+              ...(!record.awaiting_revalidation ? [`<button type="button" class="btn btn-outline-dark btn-sm" data-verification-action="history" data-student-id="${record.student_id}" title="View audit history"><i class="bi bi-clock-history"></i> History</button>`] : []),
+            ]),
+      ].join("");
       return `
         <tr>
           <td class="duplicate-select-column ${selectedFilter === "duplicates" ? "" : "d-none"} text-center">
@@ -61,23 +67,7 @@
           <td class="font-monospace">${escapeHtml(record.mobile_number)}</td>
           <td class="verification-issues">${issues}</td>
           <td>
-            <div class="d-flex flex-wrap gap-1 verification-actions">
-              <a class="btn btn-outline-primary btn-sm" href="/students/${record.student_id}" title="View complete student information">
-                <i class="bi bi-eye"></i> View
-              </a>
-              <button type="button" class="btn btn-outline-secondary btn-sm" data-verification-action="edit" data-student-id="${record.student_id}" title="Edit or correct record">
-                <i class="bi bi-pencil-square"></i> Edit
-              </button>
-              <button type="button" class="btn btn-outline-success btn-sm" data-verification-action="verify" data-student-id="${record.student_id}" title="Record manual review">
-                <i class="bi bi-check2-circle"></i> Verify
-              </button>
-              <button type="button" class="btn btn-outline-warning btn-sm" data-verification-action="revalidate" data-student-id="${record.student_id}" title="Revalidate record">
-                <i class="bi bi-arrow-repeat"></i> Revalidate
-              </button>
-              <button type="button" class="btn btn-outline-dark btn-sm" data-verification-action="history" data-student-id="${record.student_id}" title="View audit history">
-                <i class="bi bi-clock-history"></i> History
-              </button>
-            </div>
+            <div class="d-flex flex-wrap gap-1 verification-actions">${actions}</div>
           </td>
         </tr>
       `;
@@ -97,13 +87,7 @@
     document.getElementById("btnMergeDuplicates").disabled = selectedCount < 2;
   }
 
-  function updateSummary(summary) {
-    document.getElementById("summary-total").textContent = summary.total_audited;
-    document.getElementById("summary-valid").textContent = summary.valid_records;
-    document.getElementById("summary-review").textContent = summary.needs_review;
-    document.getElementById("summary-ifsc").textContent = summary.invalid_ifsc;
-    document.getElementById("summary-duplicates").textContent = summary.duplicates;
-    document.getElementById("summary-income-cert").textContent = summary.no_income_cert;
+  function updateRecordTotal(summary) {
     document.getElementById("verification-total-records").textContent = summary.total_audited;
   }
 
@@ -113,173 +97,6 @@
       if (badge) badge.textContent = count;
     });
   }
-
-  function renderCourseChart(courses) {
-    const width = Math.max(640, courses.length * 112 + 90);
-    const height = 340;
-    const left = 58;
-    const right = 22;
-    const top = 24;
-    const plotBottom = 224;
-    const plotHeight = plotBottom - top;
-    const maxValue = courses.reduce(
-      (maximum, item) => Math.max(maximum, item.students),
-      1,
-    );
-    const tickCount = Math.min(maxValue, 5);
-    const slotWidth = courses.length ? (width - left - right) / courses.length : 0;
-    const svg = [];
-
-    for (let tick = 0; tick <= tickCount; tick += 1) {
-      const value = Math.round((maxValue * tick) / tickCount);
-      const y = plotBottom - (value / maxValue) * plotHeight;
-      svg.push(`
-        <line x1="${left}" y1="${y}" x2="${width - right}" y2="${y}" class="verification-chart-grid"></line>
-        <text x="${left - 10}" y="${y + 4}" text-anchor="end" class="verification-chart-tick">${value}</text>
-      `);
-    }
-
-    if (!courses.length) {
-      svg.push(`<text x="${width / 2}" y="150" text-anchor="middle" class="verification-chart-empty">No student records available</text>`);
-    }
-
-    courses.forEach((item, index) => {
-      const x = left + slotWidth * index + slotWidth * 0.22;
-      const barWidth = Math.min(58, slotWidth * 0.56);
-      const barHeight = (item.students / maxValue) * plotHeight;
-      const y = plotBottom - barHeight;
-      const labelX = left + slotWidth * index + slotWidth / 2;
-      const label = escapeHtml(item.course);
-      svg.push(`
-        <rect x="${x}" y="${y}" width="${barWidth}" height="${barHeight}" rx="4" class="verification-chart-bar" tabindex="0" role="img" aria-label="${label}: ${item.students} students">
-          <title>${label}: ${item.students} student${item.students === 1 ? "" : "s"}</title>
-        </rect>
-        <text x="${labelX}" y="${Math.max(top - 3, y - 7)}" text-anchor="middle" class="verification-chart-value">${item.students}</text>
-        <text x="${labelX}" y="${plotBottom + 18}" text-anchor="end" class="verification-chart-course-label" transform="rotate(-35 ${labelX} ${plotBottom + 18})">${label}</text>
-      `);
-    });
-
-    svg.push(`
-      <line x1="${left}" y1="${top}" x2="${left}" y2="${plotBottom}" class="verification-chart-axis"></line>
-      <line x1="${left}" y1="${plotBottom}" x2="${width - right}" y2="${plotBottom}" class="verification-chart-axis"></line>
-      <text x="16" y="${top + plotHeight / 2}" text-anchor="middle" transform="rotate(-90 16 ${top + plotHeight / 2})" class="verification-chart-axis-label">Students</text>
-      <text x="${(left + width - right) / 2}" y="333" text-anchor="middle" class="verification-chart-axis-label">Course</text>
-    `);
-
-    courseChart.setAttribute("viewBox", `0 0 ${width} ${height}`);
-    courseChart.style.width = `${width}px`;
-    courseChart.innerHTML = svg.join("");
-  }
-
-  function polarPoint(cx, cy, radius, angle) {
-    return {
-      x: cx + radius * Math.cos(angle),
-      y: cy + radius * Math.sin(angle),
-    };
-  }
-
-  function doughnutSlicePath(startAngle, endAngle) {
-    const cx = 130;
-    const cy = 130;
-    const outerRadius = 92;
-    const innerRadius = 58;
-    const startOuter = polarPoint(cx, cy, outerRadius, startAngle);
-    const endOuter = polarPoint(cx, cy, outerRadius, endAngle);
-    const endInner = polarPoint(cx, cy, innerRadius, endAngle);
-    const startInner = polarPoint(cx, cy, innerRadius, startAngle);
-    const largeArc = endAngle - startAngle > Math.PI ? 1 : 0;
-    return [
-      `M ${startOuter.x} ${startOuter.y}`,
-      `A ${outerRadius} ${outerRadius} 0 ${largeArc} 1 ${endOuter.x} ${endOuter.y}`,
-      `L ${endInner.x} ${endInner.y}`,
-      `A ${innerRadius} ${innerRadius} 0 ${largeArc} 0 ${startInner.x} ${startInner.y}`,
-      "Z",
-    ].join(" ");
-  }
-
-  function renderIncomeChart(distribution) {
-    const total = distribution.yes + distribution.no;
-    const categories = [
-      { key: "yes", label: "Yes — attached", value: distribution.yes, color: "#198754" },
-      { key: "no", label: "No — not attached", value: distribution.no, color: "#7f1d3f" },
-    ];
-    const parts = [];
-
-    if (total === 0) {
-      parts.push('<circle cx="130" cy="130" r="75" fill="none" stroke="#e2e8f0" stroke-width="34"><title>No student records</title></circle>');
-    } else {
-      let startAngle = -Math.PI / 2;
-      categories.forEach((category) => {
-        if (!category.value) return;
-        const endAngle = startAngle + (category.value / total) * Math.PI * 2;
-        const percentage = ((category.value / total) * 100).toFixed(1);
-        const description = `${category.label}: ${category.value} students (${percentage}%)`;
-        if (category.value === total) {
-          parts.push(`<circle cx="130" cy="130" r="75" fill="none" stroke="${category.color}" stroke-width="34" tabindex="0" role="img" aria-label="${escapeHtml(description)}"><title>${escapeHtml(description)}</title></circle>`);
-        } else {
-          parts.push(`<path d="${doughnutSlicePath(startAngle, endAngle)}" fill="${category.color}" tabindex="0" role="img" aria-label="${escapeHtml(description)}"><title>${escapeHtml(description)}</title></path>`);
-        }
-        startAngle = endAngle;
-      });
-    }
-
-    parts.push(`
-      <text x="130" y="124" text-anchor="middle" class="verification-doughnut-total">${total}</text>
-      <text x="130" y="148" text-anchor="middle" class="verification-doughnut-caption">Students</text>
-    `);
-    incomeChart.innerHTML = parts.join("");
-    incomeLegend.innerHTML = categories.map((category) => {
-      const percentage = total ? ((category.value / total) * 100).toFixed(1) : "0.0";
-      return `
-        <div class="verification-chart-legend-item" title="${category.value} students (${percentage}%)">
-          <span class="verification-chart-legend-swatch" style="background-color:${category.color}"></span>
-          <span>${escapeHtml(category.label)}: <strong>${category.value}</strong> (${percentage}%)</span>
-        </div>
-      `;
-    }).join("");
-  }
-
-  async function refreshVisualisations(showError = false) {
-    if (analyticsLoading) {
-      analyticsRefreshPending = true;
-      return;
-    }
-    analyticsLoading = true;
-    try {
-      const data = await apiFetch("/api/verification-audit/visualisations");
-      renderCourseChart(data.courses);
-      renderIncomeChart(data.income_certificates);
-    } catch (error) {
-      courseChart.innerHTML = `<text x="50%" y="50%" text-anchor="middle" class="verification-chart-empty">${escapeHtml(error.message)}</text>`;
-      incomeLegend.innerHTML = `<p class="text-danger small mb-0">${escapeHtml(error.message)}</p>`;
-      if (showError) showToast(error.message, "danger");
-    } finally {
-      analyticsLoading = false;
-      if (analyticsRefreshPending) {
-        analyticsRefreshPending = false;
-        refreshVisualisations();
-      }
-    }
-  }
-
-  function startAnalyticsRefresh() {
-    refreshVisualisations(true);
-    if (analyticsTimer) window.clearInterval(analyticsTimer);
-    analyticsTimer = window.setInterval(() => {
-      if (document.visibilityState === "visible") refreshVisualisations();
-    }, 30000);
-  }
-
-  visualisations.addEventListener("shown.bs.collapse", startAnalyticsRefresh);
-  visualisations.addEventListener("hidden.bs.collapse", () => {
-    if (analyticsTimer) window.clearInterval(analyticsTimer);
-    analyticsTimer = null;
-  });
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && visualisations.classList.contains("show")) {
-      refreshVisualisations();
-    }
-  });
 
   async function loadAudit(filter = selectedFilter) {
     if (filter !== selectedFilter) selectedDuplicateIds.clear();
@@ -291,7 +108,7 @@
     try {
       const payload = await apiFetch(`/api/verification-audit?issue=${encodeURIComponent(filter)}`);
       if (sequence !== requestSequence) return;
-      updateSummary(payload.summary);
+      updateRecordTotal(payload.summary);
       updateFilterCounts(payload.counts);
       renderRecords(payload.records);
       document.getElementById("verification-result-count").textContent =
@@ -406,7 +223,6 @@
       selectedDuplicateIds.clear();
       showToast(result.message, "success");
       await loadAudit("duplicates");
-      if (visualisations.classList.contains("show")) await refreshVisualisations();
     } catch (error) {
       showToast(error.message, "danger");
     } finally {
@@ -471,13 +287,9 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(updates),
       });
-      await apiFetch(`/api/verification-audit/students/${studentId}/revalidate`, {
-        method: "POST",
-      });
       editModal.hide();
       showToast(result.message, "success");
       await loadAudit();
-      if (visualisations.classList.contains("show")) await refreshVisualisations();
     } catch (error) {
       showToast(error.message, "danger");
     } finally {

@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+
+{% block title %}College Accounts - HPCL{% endblock %}
+
+{% block content %}
+<header class="ssms-page-header mb-3">
+  <h1 class="ssms-page-title"><i class="bi bi-building me-2 text-primary"></i>College Logins</h1>
+  <p class="text-muted small mb-0">Create read-only accounts for colleges. Each account is scoped to the matching college name in student records.</p>
+</header>
+
+<div class="row g-3">
+  <div class="col-12 col-xl-5">
+    <section class="ssms-panel">
+      <div class="ssms-panel-header"><i class="bi bi-person-plus me-1"></i> Create College Login</div>
+      <form method="POST" action="{{ url_for('colleges.manage') }}" class="p-3">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="mb-3">
+          <label for="collegeName" class="form-label fw-semibold">College Name</label>
+          <input class="form-control" id="collegeName" name="college_name" list="studentColleges" maxlength="200" required>
+          <datalist id="studentColleges">
+            {% for name in student_colleges %}<option value="{{ name }}">{% endfor %}
+          </datalist>
+          <div class="form-text">Must match the college name on its student applications. Existing names are suggested.</div>
+        </div>
+        <div class="mb-3">
+          <label for="collegeUsername" class="form-label fw-semibold">Username</label>
+          <input class="form-control" id="collegeUsername" name="username" maxlength="80" autocomplete="off" required>
+        </div>
+        <div class="mb-3">
+          <label for="collegePassword" class="form-label fw-semibold">Password</label>
+          <input class="form-control" type="password" id="collegePassword" name="password" minlength="8" autocomplete="new-password" required>
+          <div class="form-text">At least 8 characters. Passwords are stored as hashes.</div>
+        </div>
+        <button class="btn btn-ssms-blue" type="submit"><i class="bi bi-save me-1"></i> Create Login</button>
+      </form>
+    </section>
+  </div>
+  <div class="col-12 col-xl-7">
+    <section class="ssms-panel">
+      <div class="ssms-panel-header"><i class="bi bi-list-ul me-1"></i> Existing College Logins</div>
+      <div class="table-responsive">
+        <table class="table table-hover align-middle ssms-table mb-0">
+          <thead><tr><th>College</th><th>Username</th><th>Created</th></tr></thead>
+          <tbody>
+            {% for college in colleges %}
+            <tr>
+              <td>{{ college.college_name }}</td>
+              <td>{{ college.username }}</td>
+              <td>{{ college.created_at.strftime("%Y-%m-%d") }}</td>
+            </tr>
+            {% else %}
+            <tr><td colspan="3" class="text-center text-muted py-4">No college logins have been created.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}

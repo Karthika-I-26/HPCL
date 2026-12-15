@@ -1,4 +1,4 @@
-from flask import Blueprint, flash, redirect, render_template, request, url_for
+from flask import Blueprint, flash, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required, login_user, logout_user
 
 from models import Admin
@@ -11,6 +11,8 @@ auth_bp = Blueprint("auth", __name__)
 def root():
     if current_user.is_authenticated:
         return redirect(url_for("dashboard.index"))
+    if session.get("college_id"):
+        return redirect(url_for("colleges.dashboard"))
     return redirect(url_for("auth.login"))
 
 
@@ -31,6 +33,7 @@ def login():
         admin = Admin.query.filter_by(username=username).first()
         if admin and admin.check_password(password):
             login_user(admin, remember=remember)
+            session.pop("college_id", None)
             next_url = request.args.get("next")
             if next_url and is_safe_url(next_url):
                 return redirect(next_url)

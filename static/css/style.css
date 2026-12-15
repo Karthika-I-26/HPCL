@@ -518,71 +518,6 @@ tr.detail-row > td {
   display: none;
 }
 
-.verification-summary-card {
-  position: relative;
-  min-height: 116px;
-  height: 100%;
-  padding: 1rem 1.1rem;
-  overflow: hidden;
-  background: #ffffff;
-  border: 1px solid var(--ssms-border);
-  border-top: 4px solid var(--ssms-blue);
-  border-radius: 6px;
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
-}
-
-.verification-summary-card .stat-value {
-  position: relative;
-  z-index: 1;
-}
-
-.verification-summary-total {
-  border-top-color: var(--ssms-blue-dark);
-}
-
-.verification-summary-valid {
-  border-top-color: var(--ssms-green);
-}
-
-.verification-summary-valid .stat-value {
-  color: var(--ssms-green);
-}
-
-.verification-summary-review {
-  border-top-color: var(--ssms-red);
-}
-
-.verification-summary-review .stat-value {
-  color: var(--ssms-red);
-}
-
-.verification-summary-ifsc,
-.verification-summary-duplicates {
-  border-top-color: var(--ssms-orange);
-}
-
-.verification-summary-ifsc .stat-value,
-.verification-summary-duplicates .stat-value {
-  color: #b45309;
-}
-
-.verification-summary-income {
-  border-top-color: #7f1d3f;
-}
-
-.verification-summary-income .stat-value {
-  color: #7f1d3f;
-}
-
-.verification-summary-card .summary-icon {
-  position: absolute;
-  right: 0.9rem;
-  bottom: 0.65rem;
-  color: var(--ssms-blue-dark);
-  opacity: 0.1;
-  font-size: 2.4rem;
-}
-
 .verification-filter-list {
   display: flex;
   flex-wrap: wrap;
@@ -640,62 +575,6 @@ tr.detail-row > td {
 .verification-modal-header {
   background-color: var(--ssms-blue-dark);
   border-bottom: 3px solid var(--ssms-red);
-}
-
-.verification-visualisation-card .ssms-panel-header {
-  color: #ffffff;
-}
-
-.verification-chart-scroll {
-  width: 100%;
-  overflow-x: auto;
-  overflow-y: hidden;
-}
-
-.verification-chart-svg {
-  display: block;
-  height: 330px;
-  max-width: none;
-}
-
-.verification-doughnut-wrap {
-  display: flex;
-  justify-content: center;
-  min-height: 260px;
-}
-
-.verification-doughnut-svg {
-  display: block;
-  width: min(100%, 260px);
-  height: auto;
-}
-
-.verification-chart-legend {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 0.75rem 1.25rem;
-  margin-top: 0.25rem;
-}
-
-.verification-chart-legend-item {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-  color: var(--ssms-text);
-  font-size: 0.88rem;
-}
-
-.verification-chart-legend-swatch {
-  display: inline-block;
-  width: 0.75rem;
-  height: 0.75rem;
-  border-radius: 2px;
-}
-
-.verification-chart-empty {
-  fill: var(--ssms-muted);
-  font-size: 14px;
 }
 
 /* Responsive Adjustments */

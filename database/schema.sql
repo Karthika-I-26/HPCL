@@ -17,7 +17,17 @@ CREATE TABLE IF NOT EXISTS admin (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 2. Students Table
+-- 2. College Portal Accounts
+CREATE TABLE IF NOT EXISTS colleges (
+    college_id INT AUTO_INCREMENT PRIMARY KEY,
+    college_name VARCHAR(200) NOT NULL UNIQUE,
+    college_key VARCHAR(200) NOT NULL UNIQUE,
+    username VARCHAR(80) NOT NULL UNIQUE,
+    password_hash VARCHAR(255) NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 3. Students Table
 CREATE TABLE IF NOT EXISTS students (
     student_id INT AUTO_INCREMENT PRIMARY KEY,
     register_number VARCHAR(50) NULL UNIQUE,
@@ -50,7 +60,7 @@ CREATE TABLE IF NOT EXISTS students (
     INDEX idx_mobile_number (mobile_number)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 3. Scholarships Table
+-- 4. Scholarships Table
 CREATE TABLE IF NOT EXISTS scholarships (
     scholarship_id INT AUTO_INCREMENT PRIMARY KEY,
     scholarship_name VARCHAR(150) NOT NULL UNIQUE,
@@ -58,7 +68,7 @@ CREATE TABLE IF NOT EXISTS scholarships (
     scholarship_description TEXT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 4. Applications Table
+-- 5. Applications Table
 CREATE TABLE IF NOT EXISTS applications (
     application_id INT AUTO_INCREMENT PRIMARY KEY,
     sr_no INT NULL,
@@ -84,7 +94,7 @@ CREATE TABLE IF NOT EXISTS applications (
     INDEX idx_academic_year (academic_year)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 5. Documents Table
+-- 6. Documents Table
 CREATE TABLE IF NOT EXISTS documents (
     document_id INT AUTO_INCREMENT PRIMARY KEY,
     application_id INT NOT NULL,

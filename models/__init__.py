@@ -8,6 +8,7 @@ login_manager.login_message = "Please sign in as administrator to access this pa
 login_manager.login_message_category = "warning"
 
 from models.admin import Admin  # noqa: E402, F401
+from models.college import College  # noqa: E402, F401
 from models.student import Student  # noqa: E402, F401
 from models.scholarship import Scholarship  # noqa: E402, F401
 from models.application import Application  # noqa: E402, F401

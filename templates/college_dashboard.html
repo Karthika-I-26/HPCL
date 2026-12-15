@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+
+{% block title %}College Dashboard - HPCL{% endblock %}
+
+{% block content %}
+<header class="ssms-page-header d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+  <div>
+    <h1 class="ssms-page-title"><i class="bi bi-building me-2 text-primary"></i>College Dashboard</h1>
+    <p class="text-muted small mb-0">{{ college.college_name }} · Read-only application records</p>
+  </div>
+  <form method="POST" action="{{ url_for('colleges.logout') }}" class="m-0">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="btn btn-sm btn-ssms-red">
+      <i class="bi bi-box-arrow-right me-1"></i> Logout
+    </button>
+  </form>
+</header>
+
+<section class="ssms-panel mb-3" aria-labelledby="college-status-heading">
+  <div class="ssms-panel-header">
+    <span id="college-status-heading"><i class="bi bi-bar-chart-line-fill me-1"></i> Application Status Overview</span>
+  </div>
+  <div class="p-3">
+    <p class="small text-muted mb-3">Counts reflect the current Admin application records and refresh automatically.</p>
+    <div class="row g-3">
+      <div class="col-12 col-md-4">
+        <div class="d-flex justify-content-between align-items-center mb-1">
+          <span>Approved</span><strong id="status-count-approved" aria-live="polite">0</strong>
+        </div>
+        <div class="progress" role="progressbar" aria-label="Approved applications" aria-valuemin="0" aria-valuemax="1" aria-valuenow="0" style="height: 0.65rem;">
+          <div class="progress-bar bg-success" id="status-bar-approved" style="width: 0%;"></div>
+        </div>
+      </div>
+      <div class="col-12 col-md-4">
+        <div class="d-flex justify-content-between align-items-center mb-1">
+          <span>Rejected</span><strong id="status-count-rejected" aria-live="polite">0</strong>
+        </div>
+        <div class="progress" role="progressbar" aria-label="Rejected applications" aria-valuemin="0" aria-valuemax="1" aria-valuenow="0" style="height: 0.65rem;">
+          <div class="progress-bar bg-danger" id="status-bar-rejected" style="width: 0%;"></div>
+        </div>
+      </div>
+      <div class="col-12 col-md-4">
+        <div class="d-flex justify-content-between align-items-center mb-1">
+          <span>Correction Requested</span><strong id="status-count-correction-required" aria-live="polite">0</strong>
+        </div>
+        <div class="progress" role="progressbar" aria-label="Correction requested applications" aria-valuemin="0" aria-valuemax="1" aria-valuenow="0" style="height: 0.65rem;">
+          <div class="progress-bar bg-warning" id="status-bar-correction-required" style="width: 0%;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="ssms-panel" aria-labelledby="college-applications-heading">
+  <div class="ssms-panel-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+    <span id="college-applications-heading"><i class="bi bi-table me-1"></i> Student Applications</span>
+    <span class="small text-muted" id="college-dashboard-updated" aria-live="polite">Loading applications…</span>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle ssms-table mb-0">
+      <thead>
+        <tr>
+          <th>Sr.No.</th>
+          <th>Location</th>
+          <th>College</th>
+          <th>Student Name</th>
+          <th>Course</th>
+          <th>Year</th>
+          <th>Community</th>
+          <th>Community Certificate Attached</th>
+          <th>Income</th>
+          <th>Income Certificate Attached</th>
+          <th>Percentage / Grade (CGPA)</th>
+          <th>Bank Name</th>
+          <th>Bank Location/Branch</th>
+          <th>Account No.</th>
+          <th>IFSC Code</th>
+          <th>Mobile Number</th>
+          <th>Application Status</th>
+        </tr>
+      </thead>
+      <tbody id="collegeApplicationsTableBody">
+        <tr><td colspan="17" class="text-center text-muted py-4">Loading applications…</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="{{ url_for('static', filename='js/college_dashboard.js') }}"></script>
+{% endblock %}

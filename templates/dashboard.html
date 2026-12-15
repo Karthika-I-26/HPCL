@@ -306,6 +306,15 @@
               <input type="text" class="form-control form-control-sm" name="current_year" id="nsYear" placeholder="e.g., 2nd Year" required>
             </div>
             <div class="col-md-3">
+              <label class="form-label-compact" for="nsScholarship">Scholarship Scheme <span class="text-danger">*</span></label>
+              <select class="form-select form-select-sm" name="scholarship_id" id="nsScholarship" required>
+                <option value="">Select a scheme...</option>
+                {% for s in scholarships %}
+                  <option value="{{ s.scholarship_id }}">{{ s.scholarship_name }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-md-3">
               <label class="form-label-compact">Community</label>
               <input type="text" class="form-control form-control-sm" name="community" id="nsCommunity" placeholder="e.g., OBC / General / SC">
             </div>

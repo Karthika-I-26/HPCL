@@ -1,4 +1,7 @@
+import re
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+
 from models import db
 
 
@@ -63,6 +66,25 @@ class Application(db.Model):
     def formatted_application_id(self) -> str:
         return f"APP-{self.application_id:04d}"
 
+    @property
+    def display_percentage_grade(self) -> str:
+        grade = self.percentage_grade or (
+            str(self.cgpa) if self.cgpa is not None else ""
+        )
+        match = re.search(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)", grade)
+        if "%" in grade and match:
+            return format(Decimal(match.group()).normalize(), "f")
+        if "%" in grade:
+            return grade
+
+        try:
+            numeric_grade = Decimal(grade)
+        except InvalidOperation:
+            return grade
+        if Decimal("0") < numeric_grade < Decimal("1"):
+            return format((numeric_grade * 100).normalize(), "f")
+        return grade
+
     def to_dict(self) -> dict:
         return {
             "application_id": self.application_id,
@@ -82,6 +104,7 @@ class Application(db.Model):
             "cgpa": float(self.cgpa) if self.cgpa is not None else None,
             "percentage_grade": self.percentage_grade
             or (f"{float(self.cgpa):g}" if self.cgpa is not None else ""),
+            "display_percentage_grade": self.display_percentage_grade,
             "application_status": self.application_status,
             "admin_remarks": self.admin_remarks or "",
             "approval_remarks": self.approval_remarks or "",

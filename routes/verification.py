@@ -22,9 +22,6 @@ ISSUES = {
     "missing_location": "Missing Location",
     "invalid_pin": "Invalid PIN Code",
     "duplicate": "Duplicate Student Record",
-    "income_certificate_no": "Income Certificate Not Attached",
-    "income_certificate_missing": "Income Certificate Status Missing",
-    "income_certificate_invalid": "Invalid Income Certificate Status",
     "community_certificate_no": "Community Certificate Not Attached",
     "community_certificate_missing": "Community Certificate Status Missing",
     "community_certificate_invalid": "Invalid Community Certificate Status",
@@ -42,11 +39,6 @@ FILTERS = [
     ("missing_course", "Missing Course", ("missing_course",)),
     ("missing_location", "Missing Location", ("missing_location",)),
     ("duplicates", "Duplicates", ("duplicate",)),
-    (
-        "no_income_cert",
-        "No Income Cert",
-        ("income_certificate_no", "income_certificate_missing"),
-    ),
     (
         "no_community_cert",
         "No Community Cert",
@@ -123,7 +115,6 @@ def _student_issues(student):
         found.append("invalid_pin")
 
     for field, prefix in (
-        ("income_certificate_attached", "income_certificate"),
         ("community_certificate_attached", "community_certificate"),
     ):
         issue = _certificate_issue(getattr(student, field), prefix)
@@ -171,6 +162,28 @@ def _duplicate_student_ids(students):
     return set().union(*_duplicate_groups(students))
 
 
+def _students_awaiting_revalidation():
+    latest_actions = {}
+    rows = (
+        db.session.query(
+            VerificationHistory.student_id,
+            VerificationHistory.action,
+            func.max(VerificationHistory.history_id),
+        )
+        .filter(VerificationHistory.action.in_(("corrected", "revalidated")))
+        .group_by(VerificationHistory.student_id, VerificationHistory.action)
+        .all()
+    )
+    for student_id, action, history_id in rows:
+        latest_actions.setdefault(student_id, {})[action] = history_id
+
+    return {
+        student_id
+        for student_id, actions in latest_actions.items()
+        if actions.get("corrected", 0) > actions.get("revalidated", 0)
+    }
+
+
 def _masked_account(value):
     normalized = re.sub(r"\s+", "", _text(value))
     if not normalized:
@@ -180,6 +193,7 @@ def _masked_account(value):
 
 def _verification_results():
     students = Student.query.order_by(Student.student_id.asc()).all()
+    awaiting_revalidation = _students_awaiting_revalidation()
     issue_map = {student.student_id: _student_issues(student) for student in students}
     for student_id in _duplicate_student_ids(students):
         issue_map[student_id].append("duplicate")
@@ -196,7 +210,12 @@ def _verification_results():
         records.append(
             {
                 "student_id": student.student_id,
-                "status": "needs_review" if codes else "valid",
+                "status": (
+                    "needs_review"
+                    if codes or student.student_id in awaiting_revalidation
+                    else "valid"
+                ),
+                "awaiting_revalidation": student.student_id in awaiting_revalidation,
                 "student_name": _text(student.student_name) or "—",
                 "college_name": _text(student.college_name) or "—",
                 "location": _text(student.location) or "—",
@@ -235,7 +254,6 @@ def _verification_results():
         "needs_review": counts["needs_review"],
         "invalid_ifsc": counts["invalid_ifsc"],
         "duplicates": counts["duplicates"],
-        "no_income_cert": counts["no_income_cert"],
     }
     return students, records, issue_map, counts, summary
 
@@ -541,9 +559,21 @@ def api_revalidate_student(student_id):
     db.get_or_404(Student, student_id)
     _, _, issue_map, _, _ = _verification_results()
     current_issues = [ISSUES[code] for code in issue_map[student_id]]
+    if current_issues:
+        return jsonify(
+            {
+                "error": "Resolve all validation issues before revalidating.",
+                "issues": current_issues,
+            }
+        ), 400
+    if student_id not in _students_awaiting_revalidation():
+        return jsonify(
+            {"error": "Save corrections before revalidating this student record."}
+        ), 400
+
     _record_history(
         student_id,
-        "; ".join(current_issues) if current_issues else "No issues detected",
+        "No issues detected",
         "revalidated",
     )
     db.session.commit()

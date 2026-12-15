@@ -4,6 +4,7 @@ import os
 import re
 import uuid
 from datetime import date, datetime, timezone
+from decimal import Decimal
 
 from flask import Blueprint, Response, current_app, jsonify, render_template, request, send_file, session
 from flask_login import current_user, login_required
@@ -337,6 +338,7 @@ def _read_tabular_rows(file_storage) -> tuple[list[dict], str | None]:
     """Parse an uploaded .csv or .xlsx file into a list of normalized field dicts."""
     filename = (file_storage.filename or "").lower()
     raw_rows: list[list] = []
+    worksheet = None
 
     if filename.endswith(".csv"):
         raw_bytes = file_storage.read()
@@ -355,6 +357,7 @@ def _read_tabular_rows(file_storage) -> tuple[list[dict], str | None]:
         try:
             wb = load_workbook(filename=io.BytesIO(file_storage.read()), data_only=True)
             ws = wb.active
+            worksheet = ws
             raw_rows = [list(row) for row in ws.iter_rows(values_only=True)]
         except Exception as exc:
             return [], f"Invalid Excel (.xlsx) file: {exc}"
@@ -377,6 +380,27 @@ def _read_tabular_rows(file_storage) -> tuple[list[dict], str | None]:
         for col_idx, field_key in enumerate(mapped_keys):
             if field_key and col_idx < len(values):
                 val = values[col_idx]
+                if (
+                    filename.endswith(".xlsx")
+                    and field_key == "percentage_grade"
+                    and worksheet is not None
+                ):
+                    cell = worksheet.cell(row=row_idx, column=col_idx + 1)
+                    if isinstance(cell.value, str) and "%" in cell.value:
+                        match = re.fullmatch(
+                            r"\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*%\s*",
+                            cell.value,
+                        )
+                        if match:
+                            val = format(Decimal(match.group(1)).normalize(), "f")
+                    elif (
+                        isinstance(cell.value, (int, float))
+                        and not isinstance(cell.value, bool)
+                        and "%" in cell.number_format
+                    ):
+                        val = format(
+                            (Decimal(str(cell.value)) * 100).normalize(), "f"
+                        )
                 row_dict[field_key] = "" if val is None else str(val).strip()
         parsed_rows.append(row_dict)
 

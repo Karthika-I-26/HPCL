@@ -18,7 +18,8 @@ students_bp = Blueprint("students", __name__)
 @students_bp.route("/students")
 @login_required
 def list_students_page():
-    return render_template("students.html")
+    scholarships = Scholarship.query.order_by(Scholarship.scholarship_name.asc()).all()
+    return render_template("students.html", scholarships=scholarships)
 
 
 @students_bp.route("/students/<int:student_id>")
@@ -282,3 +283,56 @@ def api_create_scholarship():
             "scholarship": sch.to_dict(),
         }
     ), 201
+
+
+@students_bp.route("/api/scholarships/<int:scholarship_id>", methods=["PUT"])
+@login_required
+def api_update_scholarship(scholarship_id):
+    scholarship = db.get_or_404(Scholarship, scholarship_id)
+    payload = request.get_json(silent=True) or request.form.to_dict() or {}
+    name = str(payload.get("scholarship_name", "") or "").strip()
+    category = str(payload.get("scholarship_category", "") or "").strip()
+    description = str(payload.get("scholarship_description", "") or "").strip()
+
+    if not name or len(name) > 150:
+        return jsonify({"error": "Scholarship Name is required (max 150 chars)."}), 400
+    if not category or len(category) > 100:
+        return jsonify({"error": "Scholarship Category is required (max 100 chars)."}), 400
+    if Scholarship.query.filter(
+        Scholarship.scholarship_name == name,
+        Scholarship.scholarship_id != scholarship_id,
+    ).first():
+        return jsonify({"error": f"Scholarship '{name}' already exists."}), 409
+
+    scholarship.scholarship_name = name
+    scholarship.scholarship_category = category
+    scholarship.scholarship_description = description or None
+    db.session.commit()
+    return jsonify(
+        {
+            "message": "Scholarship updated successfully.",
+            "scholarship": scholarship.to_dict(),
+        }
+    )
+
+
+@students_bp.route("/api/scholarships/<int:scholarship_id>", methods=["DELETE"])
+@login_required
+def api_delete_scholarship(scholarship_id):
+    scholarship = db.get_or_404(Scholarship, scholarship_id)
+    application_count = Application.query.filter_by(
+        scholarship_id=scholarship_id
+    ).count()
+    if application_count:
+        return jsonify(
+            {
+                "error": (
+                    "This scheme cannot be deleted because it is assigned to "
+                    f"{application_count} application(s)."
+                )
+            }
+        ), 409
+
+    db.session.delete(scholarship)
+    db.session.commit()
+    return jsonify({"message": "Scholarship deleted successfully."})

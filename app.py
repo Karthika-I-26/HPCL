@@ -5,6 +5,7 @@ from config import Config
 from models import Admin, db, login_manager
 from routes.applications import applications_bp
 from routes.auth import auth_bp
+from routes.colleges import colleges_bp
 from routes.dashboard import dashboard_bp
 from routes.helpers import get_csrf_token, seed_initial_data, validate_csrf
 from routes.reports import reports_bp
@@ -61,6 +62,7 @@ def create_app(config_object=Config, init_db: bool = True) -> Flask:
         return "Uploaded file is too large (max 10 MB).", 413
 
     app.register_blueprint(auth_bp)
+    app.register_blueprint(colleges_bp)
     app.register_blueprint(dashboard_bp)
     app.register_blueprint(students_bp)
     app.register_blueprint(applications_bp)

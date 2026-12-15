@@ -68,7 +68,7 @@
         <div class="detail-kv"><span class="detail-key">Year</span><span class="detail-val">{{ student.current_year }}</span></div>
         <div class="detail-kv">
           <span class="detail-key">Percentage / Grade (CGPA)</span>
-          <span class="detail-val fw-bold">{{ focused_application.percentage_grade or focused_application.cgpa if focused_application else 'N/A' }}</span>
+          <span class="detail-val fw-bold">{{ focused_application.display_percentage_grade if focused_application else 'N/A' }}</span>
         </div>
       </div>
     </div>
@@ -119,7 +119,7 @@
                   {% endif %}
                 </span>
               </div>
-              <div class="detail-kv"><span class="detail-key">CGPA / Percentage</span><span class="detail-val">{{ app.percentage_grade or app.cgpa }}</span></div>
+              <div class="detail-kv"><span class="detail-key">CGPA / Percentage</span><span class="detail-val">{{ app.display_percentage_grade }}</span></div>
               <div class="detail-kv">
                 <span class="detail-key">Application Status</span>
                 <span class="detail-val" id="statusDisplay-{{ app.application_id }}">

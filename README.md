@@ -5,6 +5,7 @@ A full-stack web application built with **Python Flask**, **Flask-SQLAlchemy**, 
 ## Features
 
 - **Admin Authentication**: Secure login/logout with Werkzeug password hashing and session-based CSRF protection.
+- **College Portal**: Administrators can create unique college logins. The separate `/college/login` portal shows each college's own existing applications, current Admin statuses, and an auto-refreshing approval/rejection/correction chart.
 - **Dynamic Dashboard Statistics**: Total, Approved, Pending, and Rejected application counts queried live from the database.
 - **Reports & Analytics**: View current application status, scholarship, and academic-year insights, and download previously exported Excel reports with their filter and row-count details.
 - **Search & Filter Panel**: Filter student applications by name, location, college, course, year, community, mobile number, application status, and existing application attributes; includes Reset, live table quick-search, and column sorting.

@@ -11,6 +11,7 @@ from config import TestConfig
 from models import (
     Admin,
     Application,
+    College,
     Document,
     ExportReport,
     Scholarship,
@@ -75,6 +76,7 @@ def test_admin_login_and_logout(client):
     bad = client.post("/login", data={"username": "admin", "password": "wrong"})
     assert bad.status_code == 401
     assert b"Invalid username or password" in bad.data
+    assert b"College Login" not in bad.data
 
     ok = login_as_admin(client)
     assert ok.status_code == 200
@@ -88,13 +90,236 @@ def test_admin_login_and_logout(client):
     assert b'id="card-correction-required"' in ok.data
     assert b'id="card-rejected"' in ok.data
     assert b'id="btnMergeSelected"' not in ok.data
+    assert b'href="/colleges"' not in ok.data
     verification_page = client.get("/verification")
     assert b'id="btnMergeDuplicates"' in verification_page.data
     assert b'class="duplicate-select-column d-none">Select</th>' in verification_page.data
-
+    assert b"Visualisations" not in verification_page.data
+    for summary_id in (
+        "summary-total",
+        "summary-valid",
+        "summary-review",
+        "summary-ifsc",
+        "summary-duplicates",
+    ):
+        assert f'id="{summary_id}"'.encode() not in verification_page.data
     out = client.post("/logout", follow_redirects=True)
     assert out.status_code == 200
     assert b"Administrator Portal Sign In" in out.data
+
+
+def test_college_key_migrates_on_existing_database(app_instance):
+    from sqlalchemy import text
+
+    from routes.helpers import ensure_schema_columns
+
+    with app_instance.app_context():
+        db.session.execute(text("DROP TABLE colleges"))
+        db.session.execute(
+            text(
+                "CREATE TABLE colleges ("
+                "college_id INTEGER PRIMARY KEY, "
+                "college_name VARCHAR(200) NOT NULL UNIQUE, "
+                "username VARCHAR(80) NOT NULL UNIQUE, "
+                "password_hash VARCHAR(255) NOT NULL, "
+                "created_at DATETIME NOT NULL)"
+            )
+        )
+        db.session.execute(
+            text(
+                "INSERT INTO colleges "
+                "(college_id, college_name, username, password_hash, created_at) "
+                "VALUES (41, 'Old College', 'old-college', 'existing-hash', "
+                "'2025-01-01 00:00:00')"
+            )
+        )
+        db.session.commit()
+
+        ensure_schema_columns()
+
+        college = College.query.filter_by(college_id=41).one()
+        assert college.college_name == "Old College"
+        assert college.college_key == "old college"
+        assert college.username == "old-college"
+
+
+def test_college_login_is_scoped_read_only_and_reflects_admin_status(client, app_instance):
+    login_as_admin(client)
+    with app_instance.app_context():
+        scholarship = Scholarship.query.first()
+        own_student = Student(
+            student_name="College One Student",
+            mobile_number="9876543210",
+            college_name="College One",
+            current_year="II",
+            account_no="123456789012",
+        )
+        other_student = Student(
+            student_name="College Two Student",
+            mobile_number="9876543211",
+            college_name="College Two",
+            current_year="III",
+            account_no="987654321012",
+        )
+        db.session.add_all([own_student, other_student])
+        db.session.flush()
+        own_application = Application(
+            student_id=own_student.student_id,
+            scholarship_id=scholarship.scholarship_id,
+            academic_year="2026-27",
+            application_date=date(2026, 1, 1),
+            application_status="Pending",
+        )
+        approved_application = Application(
+            student_id=own_student.student_id,
+            scholarship_id=scholarship.scholarship_id,
+            academic_year="2025-26",
+            application_date=date(2025, 1, 1),
+            application_status="Approved",
+        )
+        rejected_application = Application(
+            student_id=own_student.student_id,
+            scholarship_id=scholarship.scholarship_id,
+            academic_year="2024-25",
+            application_date=date(2024, 1, 1),
+            application_status="Rejected",
+        )
+        correction_application = Application(
+            student_id=own_student.student_id,
+            scholarship_id=scholarship.scholarship_id,
+            academic_year="2023-24",
+            application_date=date(2023, 1, 1),
+            application_status="Correction Required",
+        )
+        other_application = Application(
+            student_id=other_student.student_id,
+            scholarship_id=scholarship.scholarship_id,
+            academic_year="2026-27",
+            application_date=date(2026, 1, 1),
+            application_status="Approved",
+        )
+        db.session.add_all(
+            [
+                own_application,
+                approved_application,
+                rejected_application,
+                correction_application,
+                other_application,
+            ]
+        )
+        db.session.commit()
+        own_application_id = own_application.application_id
+
+    created = client.post(
+        "/colleges",
+        data={
+            "college_name": "College One",
+            "username": "CollegeOne",
+            "password": "college-pass-123",
+        },
+    )
+    assert created.status_code == 302
+    with app_instance.app_context():
+        account = College.query.filter_by(college_name="College One").one()
+        assert account.username == "collegeone"
+        assert account.check_password("college-pass-123")
+        assert account.password_hash != "college-pass-123"
+
+    duplicate = client.post(
+        "/colleges",
+        data={
+            "college_name": " college one ",
+            "username": "another-user",
+            "password": "college-pass-123",
+        },
+    )
+    assert duplicate.status_code == 200
+    with app_instance.app_context():
+        assert College.query.count() == 1
+
+    college_client = app_instance.test_client()
+    college_login_page = college_client.get("/college/login")
+    assert b"College Portal Sign In" in college_login_page.data
+    bad_login = college_client.post(
+        "/college/login",
+        data={"username": "collegeone", "password": "wrong-password"},
+    )
+    assert bad_login.status_code == 401
+    login = college_client.post(
+        "/college/login",
+        data={"username": "COLLEGEONE", "password": "college-pass-123"},
+    )
+    assert login.status_code == 302
+    dashboard = college_client.get("/college/dashboard")
+    assert dashboard.status_code == 200
+    assert b"Community Certificate Attached" in dashboard.data
+    assert b"Application Status" in dashboard.data
+    assert b"Application Status Overview" in dashboard.data
+    assert b"Correction Requested" in dashboard.data
+
+    college_payload = college_client.get("/api/college/applications").get_json()
+    applications = college_payload["applications"]
+    assert len(applications) == 4
+    assert {application["student_name"] for application in applications} == {
+        "College One Student"
+    }
+    assert any(application["account_no"] == "123456789012" for application in applications)
+    assert college_payload["status_counts"] == {
+        "approved": 1,
+        "rejected": 1,
+        "correction_required": 1,
+    }
+    assert college_client.get(
+        "/api/college/applications?college=College%20Two"
+    ).get_json()["applications"][0]["college"] == "College One"
+
+    denied_status_change = college_client.patch(
+        f"/api/applications/{own_application_id}/status",
+        json={"application_status": "Approved"},
+    )
+    assert denied_status_change.status_code == 401
+    assert college_client.get("/api/applications").status_code == 401
+
+    admin_update = client.patch(
+        f"/api/applications/{own_application_id}/status",
+        json={"application_status": "Correction Required"},
+    )
+    assert admin_update.status_code == 200
+    refreshed = college_client.get("/api/college/applications").get_json()[
+        "status_counts"
+    ]
+    assert refreshed["correction_required"] == 2
+
+    assert college_client.post("/college/logout").status_code == 302
+    assert college_client.get("/api/college/applications").status_code == 401
+
+
+def test_missing_income_certificate_is_not_a_verification_issue(client, app_instance):
+    login_as_admin(client)
+    with app_instance.app_context():
+        student = Student(
+            student_name="No Income Certificate",
+            mobile_number="9876543210",
+            college_name="Complete College",
+            course="B.Com",
+            current_year="II",
+            location="Chennai",
+            account_no="123456789012",
+            ifsc_code="IDIB000T012",
+            income_certificate_attached="No",
+            community_certificate_attached="Yes",
+        )
+        db.session.add(student)
+        db.session.commit()
+        student_id = student.student_id
+
+    dashboard = client.get("/verification")
+    assert b"No Income Cert" not in dashboard.data
+    results = client.get("/api/verification-audit").get_json()
+    record = next(row for row in results["records"] if row["student_id"] == student_id)
+    assert record["status"] == "valid"
+    assert all("Income Certificate" not in issue for issue in record["issues"])
+    assert "no_income_cert" not in results["summary"]
 
 
 def test_bulk_delete_applications(client):
@@ -122,7 +347,10 @@ def test_bulk_delete_applications(client):
             content_type="multipart/form-data",
         )
         assert create_res.status_code == 201
-        created_ids.append(create_res.get_json()["application"]["application_id"])
+        created_application = create_res.get_json()["application"]
+        assert created_application["percentage_grade"] == "90%"
+        assert created_application["display_percentage_grade"] == "90"
+        created_ids.append(created_application["application_id"])
 
     delete_res = client.post(
         "/api/applications/bulk",
@@ -441,6 +669,7 @@ def test_create_edit_status_delete_application_and_duplicate_guard(client, app_i
     created = create_res.get_json()["application"]
     new_app_id = created["application_id"]
     new_student_id = created["student_id"]
+    assert created["display_percentage_grade"] == "9.10"
     assert len(created["documents"]) == 1
     assert create_res.get_json()["stats"]["total_applications"] == 1
     assert create_res.get_json()["stats"]["pending_applications"] == 1
@@ -492,7 +721,9 @@ def test_create_edit_status_delete_application_and_duplicate_guard(client, app_i
     assert client.get(f"/students/{new_student_id}").status_code == 200
     schemes_page = client.get("/students")
     assert schemes_page.status_code == 200
-    assert b"Available Scholarship Schemes" not in schemes_page.data
+    assert b"Available Scholarship Schemes" in schemes_page.data
+    assert b'data-scheme-action="edit"' in schemes_page.data
+    assert b'data-scheme-action="delete"' in schemes_page.data
     assert b"Add Scholarship Scheme" in schemes_page.data
     assert b"Registered Students" not in schemes_page.data
     assert b"Search Students" not in schemes_page.data
@@ -604,10 +835,78 @@ def test_student_crud_scholarships_sorting_and_validation(client, app_instance):
         },
     )
     assert sch_res.status_code == 201
+    new_scheme = sch_res.get_json()["scholarship"]
+    schemes_page = client.get("/students")
+    assert b"Rural Talent Scholarship" in schemes_page.data
+    assert b"Need-Based" in schemes_page.data
+    dashboard_page = client.get("/dashboard")
+    assert b'id="nsScholarship"' in dashboard_page.data
+    assert (
+        f'<option value="{new_scheme["scholarship_id"]}">Rural Talent Scholarship</option>'.encode()
+        in dashboard_page.data
+    )
 
     # Delete student
     del_student = client.delete(f"/api/students/{sid}")
     assert del_student.status_code == 200
+
+
+def test_scholarship_scheme_edit_and_delete_protects_assigned_applications(
+    client, app_instance
+):
+    login_as_admin(client)
+    created = client.post(
+        "/api/scholarships",
+        json={
+            "scholarship_name": "Scheme To Manage",
+            "scholarship_category": "Merit",
+            "scholarship_description": "Original description",
+        },
+    )
+    assert created.status_code == 201
+    scholarship_id = created.get_json()["scholarship"]["scholarship_id"]
+
+    updated = client.put(
+        f"/api/scholarships/{scholarship_id}",
+        json={
+            "scholarship_name": "Updated Scheme",
+            "scholarship_category": "Need-Based",
+            "scholarship_description": "Updated description",
+        },
+    )
+    assert updated.status_code == 200
+    assert updated.get_json()["scholarship"]["scholarship_name"] == "Updated Scheme"
+
+    with app_instance.app_context():
+        student = Student(
+            student_name="Scheme Assigned Student",
+            mobile_number="9876543201",
+            college_name="Scheme College",
+            current_year="I",
+        )
+        db.session.add(student)
+        db.session.flush()
+        application = Application(
+            student_id=student.student_id,
+            scholarship_id=scholarship_id,
+            academic_year="2026-27",
+            application_date=date.today(),
+        )
+        db.session.add(application)
+        db.session.commit()
+        application_id = application.application_id
+
+    blocked_delete = client.delete(f"/api/scholarships/{scholarship_id}")
+    assert blocked_delete.status_code == 409
+    assert "assigned to 1 application" in blocked_delete.get_json()["error"]
+
+    with app_instance.app_context():
+        db.session.delete(db.session.get(Application, application_id))
+        db.session.commit()
+
+    deleted = client.delete(f"/api/scholarships/{scholarship_id}")
+    assert deleted.status_code == 200
+    assert deleted.get_json()["message"] == "Scholarship deleted successfully."
 
 
 def test_csrf_protection_and_path_traversal_guard():
@@ -707,7 +1006,7 @@ def test_csv_upload_and_excel_export(client, app_instance):
     assert client.get("/api/applications/csv-template?format=xlsx").status_code == 200
 
 
-def test_xlsx_import_preserves_percentage_grade_value(client):
+def test_xlsx_import_converts_percentages_to_points_and_preserves_numbers(client):
     from openpyxl import Workbook
     from routes.helpers import EXCEL_COLUMNS
 
@@ -715,25 +1014,46 @@ def test_xlsx_import_preserves_percentage_grade_value(client):
     workbook = Workbook()
     worksheet = workbook.active
     worksheet.append(EXCEL_COLUMNS)
-    worksheet.append(
-        [
-            1,
+
+    def excel_row(sr_no, name, grade, account_no, mobile_number):
+        return [
+            sr_no,
             "Madurai",
             "Excel College",
-            "Excel Grade Student",
+            name,
             "B.E. CSE",
             "3rd Year",
             "BC",
             "Yes",
             "180000",
             "Yes",
-            88.7654,
+            grade,
             "Indian Bank",
             "Madurai",
-            "654321098765",
+            account_no,
             "IDIB000T012",
-            "9876512340",
+            mobile_number,
         ]
+
+    worksheet.append(
+        excel_row(1, "Excel Grade Student", 88.7654, "654321098765", "9876512340")
+    )
+    worksheet.append(
+        excel_row(2, "Excel Percent Student", 0.47, "654321098766", "9876512341")
+    )
+    worksheet["K3"].number_format = "0%"
+    worksheet.append(
+        excel_row(3, "Excel Decimal Percent Student", 0.498, "654321098767", "9876512342")
+    )
+    worksheet.append(
+        excel_row(4, "Excel Numeric Student", 76, "654321098768", "9876512343")
+    )
+    worksheet["K4"].number_format = "0.0%"
+    worksheet.append(
+        excel_row(5, "Excel Text Percent Student", "47%", "654321098769", "9876512344")
+    )
+    worksheet.append(
+        excel_row(6, "Excel Decimal Student", 49.8, "654321098770", "9876512345")
     )
     workbook_data = io.BytesIO()
     workbook.save(workbook_data)
@@ -746,11 +1066,17 @@ def test_xlsx_import_preserves_percentage_grade_value(client):
     )
 
     assert upload_res.status_code == 200
-    application_res = client.get(
-        "/api/applications?student_name=Excel+Grade+Student"
-    )
-    application = application_res.get_json()["applications"][0]
-    assert application["percentage_grade"] == "88.7654"
+    applications = client.get("/api/applications").get_json()["applications"]
+    imported = {application["student"]["student_name"]: application for application in applications}
+    assert imported["Excel Grade Student"]["percentage_grade"] == "88.7654"
+    assert imported["Excel Percent Student"]["percentage_grade"] == "47"
+    assert imported["Excel Percent Student"]["display_percentage_grade"] == "47"
+    assert imported["Excel Decimal Percent Student"]["percentage_grade"] == "49.8"
+    assert imported["Excel Decimal Percent Student"]["display_percentage_grade"] == "49.8"
+    assert imported["Excel Numeric Student"]["percentage_grade"] == "76"
+    assert imported["Excel Text Percent Student"]["percentage_grade"] == "47"
+    assert imported["Excel Decimal Student"]["percentage_grade"] == "49.8"
+    assert imported["Excel Decimal Student"]["display_percentage_grade"] == "49.8"
 
     export_res = client.get(
         "/api/applications/export-excel?student_name=Excel+Grade+Student"
@@ -762,6 +1088,15 @@ def test_xlsx_import_preserves_percentage_grade_value(client):
         .active.iter_rows(values_only=True)
     )
     assert exported_rows[1][10] == "88.7654"
+
+
+def test_display_percentage_grade_corrects_fractional_legacy_values():
+    from models import Application
+
+    assert Application(percentage_grade="49%").display_percentage_grade == "49"
+    assert Application(percentage_grade="0.498").display_percentage_grade == "49.8"
+    assert Application(percentage_grade="49.8").display_percentage_grade == "49.8"
+    assert Application(percentage_grade="9.10").display_percentage_grade == "9.10"
 
 
 def test_reports_filter_database_students_and_export_csv_excel(client, app_instance):
@@ -1064,7 +1399,6 @@ def test_verification_summary_filters_actions_and_audit_history(client, app_inst
         "needs_review": 3,
         "invalid_ifsc": 1,
         "duplicates": 2,
-        "no_income_cert": 1,
     }
     assert len({record["student_id"] for record in all_results["records"]}) == 7
     assert all_results["counts"]["all"] == 7
@@ -1083,7 +1417,7 @@ def test_verification_summary_filters_actions_and_audit_history(client, app_inst
     assert broken["status"] == "needs_review"
     assert "Missing Student Name" in broken["issues"]
     assert "Invalid IFSC Code" in broken["issues"]
-    assert "Income Certificate Not Attached" in broken["issues"]
+    assert all("Income Certificate" not in issue for issue in broken["issues"])
     assert "Community Certificate Status Missing" in broken["issues"]
     assert "123456789012" not in str(all_results)
     assert broken["account_masked"] == "—"
@@ -1097,6 +1431,13 @@ def test_verification_summary_filters_actions_and_audit_history(client, app_inst
         }
         for record in all_results["records"]
     )
+
+    premature_revalidate = client.post(
+        f"/api/verification-audit/students/{broken_id}/revalidate",
+        json={},
+    )
+    assert premature_revalidate.status_code == 400
+    assert "Resolve all validation issues" in premature_revalidate.get_json()["error"]
 
     assert len(client.get("/api/verification-audit?issue=invalid_ifsc").get_json()["records"]) == 1
     assert len(client.get("/api/verification-audit?issue=missing_name").get_json()["records"]) == 1
@@ -1119,6 +1460,26 @@ def test_verification_summary_filters_actions_and_audit_history(client, app_inst
     assert "status was not changed" in verify_response.get_json()["message"]
     assert client.get("/api/verification-audit").get_json()["summary"] == before_verify
 
+    partial_correction = client.patch(
+        f"/api/students/{broken_id}",
+        json={"student_name": "Partially Corrected Student"},
+    )
+    assert partial_correction.status_code == 200
+    partial_row = next(
+        record
+        for record in client.get("/api/verification-audit?issue=needs_review").get_json()[
+            "records"
+        ]
+        if record["student_id"] == broken_id
+    )
+    assert partial_row["awaiting_revalidation"] is True
+    assert partial_row["issues"]
+    unresolved_revalidate = client.post(
+        f"/api/verification-audit/students/{broken_id}/revalidate",
+        json={},
+    )
+    assert unresolved_revalidate.status_code == 400
+
     correction = client.patch(
         f"/api/students/{broken_id}",
         json={
@@ -1134,12 +1495,25 @@ def test_verification_summary_filters_actions_and_audit_history(client, app_inst
         },
     )
     assert correction.status_code == 200
+    pending = client.get("/api/verification-audit?issue=needs_review").get_json()
+    corrected_row = next(
+        record for record in pending["records"] if record["student_id"] == broken_id
+    )
+    assert corrected_row["status"] == "needs_review"
+    assert corrected_row["awaiting_revalidation"] is True
+    assert corrected_row["issues"] == []
+
     revalidate = client.post(
         f"/api/verification-audit/students/{broken_id}/revalidate",
         json={},
     )
     assert revalidate.status_code == 200
     corrected = client.get("/api/verification-audit").get_json()
+    revalidated_row = next(
+        record for record in corrected["records"] if record["student_id"] == broken_id
+    )
+    assert revalidated_row["awaiting_revalidation"] is False
+    assert revalidated_row["status"] == "valid"
     assert corrected["summary"]["total_audited"] == 7
     assert corrected["summary"]["valid_records"] == 5
     assert corrected["summary"]["needs_review"] == 2

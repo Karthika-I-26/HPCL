@@ -11,87 +11,7 @@
     <p class="text-muted small mb-0">Identifies missing fields, invalid IFSC or mobile numbers, duplicate records, and missing certificates. Records are never auto-deleted.</p>
     <p class="text-muted small mb-0 mt-1">IFSC checks validate format only; they do not confirm account status, bank ownership, or a student's account.</p>
   </div>
-  <button class="btn btn-ssms-blue" type="button" data-bs-toggle="collapse" data-bs-target="#verificationVisualisations" aria-expanded="false" aria-controls="verificationVisualisations" id="toggleVerificationVisualisations">
-    <i class="bi bi-bar-chart-line-fill me-1"></i> Visualisations
-  </button>
 </header>
-
-<section class="collapse mb-4" id="verificationVisualisations" aria-label="Student record visualisations">
-  <div class="row g-3">
-    <div class="col-12 col-lg-7">
-      <article class="ssms-panel h-100 verification-visualisation-card">
-        <div class="ssms-panel-header">
-          <span><i class="bi bi-bar-chart-fill me-2"></i>Course-wise Student Distribution</span>
-        </div>
-        <div class="p-3 p-lg-4">
-          <div class="verification-chart-scroll" id="courseChartContainer">
-            <svg id="courseDistributionChart" class="verification-chart-svg" role="img" aria-label="Course-wise student distribution chart"></svg>
-          </div>
-          <p class="small text-muted mb-0 mt-2">X-axis: course names · Y-axis: number of students. Hover or focus a bar to see its count. Charts refresh every 30 seconds while open.</p>
-        </div>
-      </article>
-    </div>
-    <div class="col-12 col-lg-5">
-      <article class="ssms-panel h-100 verification-visualisation-card">
-        <div class="ssms-panel-header">
-          <span><i class="bi bi-pie-chart-fill me-2"></i>Income Certificate (Yes vs No)</span>
-        </div>
-        <div class="p-3 p-lg-4">
-          <div class="verification-doughnut-wrap">
-            <svg id="incomeCertificateChart" class="verification-doughnut-svg" viewBox="0 0 260 260" role="img" aria-label="Income certificate attached distribution chart"></svg>
-          </div>
-          <div id="incomeCertificateLegend" class="verification-chart-legend" aria-live="polite"></div>
-          <p class="small text-muted mb-0 mt-2">Missing or blank certificate statuses are included in No.</p>
-        </div>
-      </article>
-    </div>
-  </div>
-</section>
-
-<section class="row g-3 mb-4" aria-label="Verification summary">
-  <div class="col-6 col-md-4 col-xl-2">
-    <article class="verification-summary-card verification-summary-total">
-      <div class="stat-label">Total Audited</div>
-      <div class="stat-value" id="summary-total">—</div>
-      <i class="bi bi-clipboard2-check summary-icon" aria-hidden="true"></i>
-    </article>
-  </div>
-  <div class="col-6 col-md-4 col-xl-2">
-    <article class="verification-summary-card verification-summary-valid">
-      <div class="stat-label">Valid Records</div>
-      <div class="stat-value" id="summary-valid">—</div>
-      <i class="bi bi-check-circle summary-icon" aria-hidden="true"></i>
-    </article>
-  </div>
-  <div class="col-6 col-md-4 col-xl-2">
-    <article class="verification-summary-card verification-summary-review">
-      <div class="stat-label">Needs Review</div>
-      <div class="stat-value" id="summary-review">—</div>
-      <i class="bi bi-exclamation-circle summary-icon" aria-hidden="true"></i>
-    </article>
-  </div>
-  <div class="col-6 col-md-4 col-xl-2">
-    <article class="verification-summary-card verification-summary-ifsc">
-      <div class="stat-label">Invalid IFSC</div>
-      <div class="stat-value" id="summary-ifsc">—</div>
-      <i class="bi bi-bank summary-icon" aria-hidden="true"></i>
-    </article>
-  </div>
-  <div class="col-6 col-md-4 col-xl-2">
-    <article class="verification-summary-card verification-summary-duplicates">
-      <div class="stat-label">Duplicates</div>
-      <div class="stat-value" id="summary-duplicates">—</div>
-      <i class="bi bi-files summary-icon" aria-hidden="true"></i>
-    </article>
-  </div>
-  <div class="col-6 col-md-4 col-xl-2">
-    <article class="verification-summary-card verification-summary-income">
-      <div class="stat-label">No Income Cert</div>
-      <div class="stat-value" id="summary-income-cert">—</div>
-      <i class="bi bi-file-earmark-x summary-icon" aria-hidden="true"></i>
-    </article>
-  </div>
-</section>
 
 <section class="ssms-panel mb-3" aria-labelledby="verification-filter-heading">
   <div class="ssms-panel-header">
@@ -156,7 +76,7 @@
       </div>
       <div class="modal-body">
         <input type="hidden" id="editStudentId">
-        <p class="small text-muted">Only the fields you change will be updated. The record will be revalidated after saving.</p>
+        <p class="small text-muted">Only the fields you change will be updated. Resolve all flagged issues before revalidating the record.</p>
         <div class="row g-3">
           <div class="col-md-6">
             <label class="form-label-compact" for="editStudentName">Student Name</label>

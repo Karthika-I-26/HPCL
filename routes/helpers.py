@@ -485,6 +485,30 @@ def ensure_schema_columns() -> None:
                 )
         db.session.commit()
 
+    if "colleges" in tables:
+        college_cols = {
+            col["name"] for col in inspector.get_columns("colleges")
+        }
+        if "college_key" not in college_cols:
+            db.session.execute(
+                text("ALTER TABLE colleges ADD COLUMN college_key VARCHAR(200)")
+            )
+            college_rows = db.session.execute(
+                text("SELECT college_id, college_name FROM colleges")
+            ).all()
+            for college_id, college_name in college_rows:
+                db.session.execute(
+                    text(
+                        "UPDATE colleges SET college_key = :college_key "
+                        "WHERE college_id = :college_id"
+                    ),
+                    {
+                        "college_key": str(college_name or "").strip().casefold(),
+                        "college_id": college_id,
+                    },
+                )
+            db.session.commit()
+
 
 def seed_initial_data(app) -> None:
     """Seed default admin, scholarships, and realistic sample applications if DB is empty."""

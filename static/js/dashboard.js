@@ -65,6 +65,10 @@
       const locSelect = document.getElementById("filterLocation");
       const collegeList = document.getElementById("collegeOptions");
       const yearSelect = document.getElementById("filterAcademicYear");
+      const scholarshipSelects = [
+        { element: document.getElementById("nsScholarship"), placeholder: "Select a scheme..." },
+        { element: document.getElementById("csvDefaultScholarship"), placeholder: null },
+      ];
 
       const currentDept = deptSelect.value;
       deptSelect.innerHTML = '<option value="">All Departments</option>';
@@ -106,6 +110,23 @@
         yearSelect.appendChild(opt);
       });
       yearSelect.value = currentYear;
+
+      scholarshipSelects.forEach(({ element, placeholder }) => {
+        if (!element) return;
+        const currentValue = element.value;
+        element.innerHTML = placeholder
+          ? `<option value="">${escapeHtml(placeholder)}</option>`
+          : "";
+        (data.scholarships || []).forEach((scholarship) => {
+          const option = document.createElement("option");
+          option.value = scholarship.scholarship_id;
+          option.textContent = scholarship.scholarship_name;
+          element.appendChild(option);
+        });
+        if ([...element.options].some((option) => option.value === currentValue)) {
+          element.value = currentValue;
+        }
+      });
     } catch (_) {
       // Non-critical dropdown refresh failure
     }
@@ -398,7 +419,7 @@
           <td class="text-center">${escapeHtml(st.community_certificate_attached || "No")}</td>
           <td>${escapeHtml(st.income || "-")}</td>
           <td class="text-center">${escapeHtml(st.income_certificate_attached || "No")}</td>
-          <td class="fw-semibold text-center">${escapeHtml(app.percentage_grade || app.cgpa || "-")}</td>
+          <td class="fw-semibold text-center">${escapeHtml(app.display_percentage_grade || app.percentage_grade || app.cgpa || "-")}</td>
           <td>${escapeHtml(st.bank_name || "-")}</td>
           <td>${escapeHtml(st.bank_branch || "-")}</td>
           <td>${escapeHtml(st.account_no || "-")}</td>
@@ -643,7 +664,8 @@
     });
   });
 
-  document.getElementById("btnOpenNewStudentModal").addEventListener("click", () => {
+  document.getElementById("btnOpenNewStudentModal").addEventListener("click", async () => {
+    await refreshFilterDropdowns();
     document.getElementById("newStudentForm").reset();
     document.getElementById("newStudentErrors").classList.add("d-none");
     modals.newStudent.show();
@@ -671,7 +693,8 @@
     }
   });
 
-  document.getElementById("btnOpenCsvModal").addEventListener("click", () => {
+  document.getElementById("btnOpenCsvModal").addEventListener("click", async () => {
+    await refreshFilterDropdowns();
     document.getElementById("uploadCsvForm").reset();
     document.getElementById("csvUploadAlert").classList.add("d-none");
     modals.csv.show();
