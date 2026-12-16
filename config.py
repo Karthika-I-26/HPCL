@@ -1,9 +1,14 @@
 import os
+import tempfile
 from urllib.parse import quote_plus
 from dotenv import load_dotenv
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 load_dotenv(os.path.join(BASE_DIR, ".env"))
+IS_VERCEL = os.environ.get("VERCEL") == "1"
+RUNTIME_DIR = (
+    os.path.join(tempfile.gettempdir(), "hpcl") if IS_VERCEL else BASE_DIR
+)
 
 
 def build_mysql_uri() -> str:
@@ -33,10 +38,14 @@ class Config:
         "pool_recycle": 280,
     }
 
-    UPLOAD_FOLDER = os.path.join(BASE_DIR, "uploads")
+    UPLOAD_FOLDER = os.path.join(RUNTIME_DIR, "uploads")
     PHOTO_UPLOAD_FOLDER = os.path.join(UPLOAD_FOLDER, "photos")
     DOCUMENT_UPLOAD_FOLDER = os.path.join(UPLOAD_FOLDER, "documents")
-    REPORTS_FOLDER = os.path.join(BASE_DIR, "instance", "reports")
+    REPORTS_FOLDER = (
+        os.path.join(RUNTIME_DIR, "reports")
+        if IS_VERCEL
+        else os.path.join(BASE_DIR, "instance", "reports")
+    )
     MAX_CONTENT_LENGTH = 10 * 1024 * 1024  # 10 MB max upload
 
     ALLOWED_DOCUMENT_EXTENSIONS = {"pdf", "png", "jpg", "jpeg"}
@@ -44,6 +53,7 @@ class Config:
 
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"
+    SESSION_COOKIE_SECURE = IS_VERCEL
 
     DEFAULT_ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "admin")
     DEFAULT_ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "Admin@123")

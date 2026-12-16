@@ -6,17 +6,31 @@ A full-stack web application built with **Python Flask**, **Flask-SQLAlchemy**, 
 
 - **Admin Authentication**: Secure login/logout with Werkzeug password hashing and session-based CSRF protection. Administrators can create additional administrator accounts from the Administrators page; each account signs in through the same `/login` page with its own username and password.
 - **Scholarship Assignment**: New and imported applications remain unassigned by default. An administrator can select a scholarship while creating an application or assign/change it later from the edit form.
-- **Academic Year Imports & Filtering**: CSV uploads derive their required academic year from a `filename_YYYY.csv` suffix. The dashboard defaults to the latest uploaded year, supports filtering across stored years, scopes statistics, and exports only the selected year.
+- **Academic Year Imports & Filtering**: CSV uploads derive their required academic year from a `filename_YYYY.csv` suffix. The dashboard defaults to the latest uploaded year, supports filtering across stored years, and carries the selected year through Reports, Data Verification, and Deleted Records.
 - **College Portal**: Administrators can create unique college logins. The separate `/college/login` portal shows each college's own existing applications, current Admin statuses, and an auto-refreshing approval/rejection/correction chart.
 - **Dynamic Dashboard Statistics**: Total, Approved, Pending, and Rejected application counts queried live from the database.
 - **Reports & Analytics**: View current application status, scholarship, and academic-year insights, and download previously exported Excel reports with their filter and row-count details.
 - **Search & Filter Panel**: Filter student applications by name, location, college, course, year, community, mobile number, application status, and existing application attributes; includes Reset, live table quick-search, and column sorting.
 - **Student Scholarship Details**: The dashboard displays the requested student and scholarship columns. Clicking the eye icon expands additional personal, academic, application, and document details. The Schemes page is reserved for scholarship scheme management.
 - **Admin Application Approval**: Approve, Reject, and Request Correction actions are integrated into each Student Scholarship Details row and update the application status directly. Administrators can review complete applications and uploaded documents before acting; rejection reasons and correction remarks are required, and decisions are audited with reviewer and date.
-- **Application & Student Management**: Add new applications (for new or existing students), edit records, approve/reject/change status with remarks, and delete records with confirmation.
+- **Application & Student Management**: Add new applications (for new or existing students), edit records, approve/reject/change status with remarks, and move records to the Deleted Records area with confirmation.
+- **Deleted Records & Restore**: Dashboard deletions, including imported batches, are archived by academic year on the Deleted Records page beside Data Verification and can be restored.
 - **Document Upload, Preview & Download**: Securely upload, view inline, download, and remove supporting documents (Aadhaar, Income Certificate, Community Certificate, Bonafide Certificate, Marksheet, etc.).
 
 Excel exports are saved for authenticated administrators under the Reports page. Export files are stored in the private `instance/reports/` directory, which is excluded from version control because it may contain student and banking information.
+
+## Deploying to Vercel
+
+Vercel detects the Flask application through the root `wsgi.py` entrypoint. Static assets are kept in `public/static/`, and Vercel uses Python 3.12.
+
+1. Import this GitHub repository as a Vercel project and leave the project root at the repository root.
+2. Add these environment variables in the Vercel project settings for each deployment environment:
+   - `DATABASE_URL`: a production MySQL SQLAlchemy URL, such as `mysql+pymysql://user:password@host:3306/database?charset=utf8mb4`. Use a database reachable from Vercel and URL-encode special characters in credentials.
+   - `SECRET_KEY`: a unique random value of at least 32 characters.
+   - `ADMIN_USERNAME` and `ADMIN_PASSWORD`: the initial administrator credentials. The administrator is created on first database initialization; change the password after signing in.
+3. Deploy from Vercel or push to the connected GitHub branch.
+
+The local MySQL database and uploaded files are not included in GitHub. Vercel's `/tmp` directory is temporary and is used only so runtime file operations work; it is **not persistent storage**. Student uploads, deleted-record attachments, and saved report exports can disappear between invocations. Before using real student data, connect a durable, access-controlled object-storage service and update file upload/download handling to use it. Migrate any existing local database and files separately; do not commit them to GitHub.
 
 ## Installation & Setup
 

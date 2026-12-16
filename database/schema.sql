@@ -94,6 +94,17 @@ CREATE TABLE IF NOT EXISTS applications (
     INDEX idx_academic_year (academic_year)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- 5. Deleted Application Archive
+CREATE TABLE IF NOT EXISTS deleted_applications (
+    deleted_record_id INT AUTO_INCREMENT PRIMARY KEY,
+    original_application_id INT NOT NULL,
+    academic_year VARCHAR(20) NOT NULL,
+    snapshot JSON NOT NULL,
+    deleted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_deleted_application_id (original_application_id),
+    INDEX idx_deleted_academic_year (academic_year)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- 6. Documents Table
 CREATE TABLE IF NOT EXISTS documents (
     document_id INT AUTO_INCREMENT PRIMARY KEY,

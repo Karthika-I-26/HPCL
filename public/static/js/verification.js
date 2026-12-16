@@ -3,12 +3,13 @@
  */
 (function () {
   const { apiFetch, escapeHtml, showToast } = window.SSMS;
+  const academicYear = new URLSearchParams(window.location.search).get("academic_year");
   const tableBody = document.getElementById("verificationTableBody");
   const editModal = new bootstrap.Modal(document.getElementById("verificationEditModal"));
   const historyModal = new bootstrap.Modal(document.getElementById("verificationHistoryModal"));
   const editForm = document.getElementById("verificationEditForm");
   const duplicateMergeControls = document.getElementById("duplicateMergeControls");
-  const selectedDuplicateIds = new Set();
+  const selectedDuplicateApplicationIds = new Set();
   let selectedFilter = "all";
   let currentRecords = [];
   let visibleDuplicateRecords = [];
@@ -67,9 +68,9 @@
   function renderRecords(records) {
     records = sortRecords(records);
     visibleDuplicateRecords = selectedFilter === "duplicates" ? records : [];
-    const visibleIds = new Set(visibleDuplicateRecords.map((record) => record.student_id));
-    selectedDuplicateIds.forEach((studentId) => {
-      if (!visibleIds.has(studentId)) selectedDuplicateIds.delete(studentId);
+    const visibleIds = new Set(visibleDuplicateRecords.map((record) => record.application_id));
+    selectedDuplicateApplicationIds.forEach((applicationId) => {
+      if (!visibleIds.has(applicationId)) selectedDuplicateApplicationIds.delete(applicationId);
     });
     syncDuplicateSelection();
 
@@ -104,9 +105,9 @@
         <tr>
           <td class="duplicate-select-column ${selectedFilter === "duplicates" ? "" : "d-none"} text-center">
             <input class="form-check-input duplicate-record-select" type="checkbox"
-                   value="${record.student_id}"
-                   ${selectedDuplicateIds.has(record.student_id) ? "checked" : ""}
-                   aria-label="Select duplicate student ${escapeHtml(record.student_name)}">
+                   value="${record.application_id}"
+                   ${selectedDuplicateApplicationIds.has(record.application_id) ? "checked" : ""}
+                   aria-label="Select duplicate application ${escapeHtml(record.sr_no ?? record.application_id)} for ${escapeHtml(record.student_name)}">
           </td>
           <td class="text-muted">${escapeHtml(record.sr_no ?? "—")}</td>
           <td><span class="badge ${valid ? "text-bg-success" : "text-bg-danger"}">${valid ? "VALID" : "NEEDS REVIEW"}</span></td>
@@ -133,10 +134,16 @@
       column.classList.toggle("d-none", !duplicateMode);
     });
 
-    const selectedCount = selectedDuplicateIds.size;
+    const visibleIds = new Set(
+      visibleDuplicateRecords.map((record) => record.application_id)
+    );
+    const selectedCount = [...selectedDuplicateApplicationIds].filter((applicationId) =>
+      visibleIds.has(applicationId)
+    ).length;
     document.getElementById("selectedDuplicateCount").textContent =
       `${selectedCount} selected`;
-    document.getElementById("btnMergeDuplicates").disabled = selectedCount < 2;
+    document.getElementById("btnMergeDuplicates").disabled =
+      !duplicateMode || selectedCount < 2;
   }
 
   function updateRecordTotal(summary) {
@@ -151,7 +158,7 @@
   }
 
   async function loadAudit(filter = selectedFilter) {
-    if (filter !== selectedFilter) selectedDuplicateIds.clear();
+    if (filter !== selectedFilter) selectedDuplicateApplicationIds.clear();
     selectedFilter = filter;
     const sequence = ++requestSequence;
     currentRecords = [];
@@ -159,7 +166,9 @@
     syncDuplicateSelection();
     tableBody.innerHTML = '<tr><td colspan="12" class="text-center text-muted py-4">Loading student validation results…</td></tr>';
     try {
-      const payload = await apiFetch(`/api/verification-audit?issue=${encodeURIComponent(filter)}`);
+      const params = new URLSearchParams({ issue: filter });
+      if (academicYear !== null) params.set("academic_year", academicYear);
+      const payload = await apiFetch(`/api/verification-audit?${params}`);
       if (sequence !== requestSequence) return;
       updateRecordTotal(payload.summary);
       updateFilterCounts(payload.counts);
@@ -263,31 +272,34 @@
   tableBody.addEventListener("change", (event) => {
     const checkbox = event.target.closest(".duplicate-record-select");
     if (!checkbox) return;
-    const studentId = Number(checkbox.value);
+    const applicationId = Number(checkbox.value);
     if (checkbox.checked) {
-      selectedDuplicateIds.add(studentId);
+      selectedDuplicateApplicationIds.add(applicationId);
     } else {
-      selectedDuplicateIds.delete(studentId);
+      selectedDuplicateApplicationIds.delete(applicationId);
     }
     syncDuplicateSelection();
   });
 
   document.getElementById("btnMergeDuplicates").addEventListener("click", async () => {
-    const studentIds = Array.from(selectedDuplicateIds);
-    if (studentIds.length < 2) return;
+    const applicationIds = Array.from(selectedDuplicateApplicationIds);
+    if (applicationIds.length < 2) return;
     if (!window.confirm(
-      `Merge ${studentIds.length} selected duplicate student records? The newest student record will be kept.`
+      `Merge ${applicationIds.length} selected duplicate rows? The newest row will be kept.`
     )) return;
 
     const button = document.getElementById("btnMergeDuplicates");
     button.disabled = true;
     try {
-      const result = await apiFetch("/api/verification-audit/duplicates/merge", {
+      const query = academicYear === null
+        ? ""
+        : `?academic_year=${encodeURIComponent(academicYear)}`;
+      const result = await apiFetch(`/api/verification-audit/duplicates/merge${query}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ student_ids: studentIds }),
+        body: JSON.stringify({ application_ids: applicationIds }),
       });
-      selectedDuplicateIds.clear();
+      selectedDuplicateApplicationIds.clear();
       showToast(result.message, "success");
       await loadAudit("duplicates");
     } catch (error) {
@@ -308,13 +320,19 @@
       } else if (action === "history") {
         await showHistory(studentId);
       } else if (action === "verify") {
-        const result = await apiFetch(`/api/verification-audit/students/${studentId}/verify`, {
+        const query = academicYear === null
+          ? ""
+          : `?academic_year=${encodeURIComponent(academicYear)}`;
+        const result = await apiFetch(`/api/verification-audit/students/${studentId}/verify${query}`, {
           method: "POST",
         });
         showToast(result.message, "success");
         await loadAudit();
       } else if (action === "revalidate") {
-        const result = await apiFetch(`/api/verification-audit/students/${studentId}/revalidate`, {
+        const query = academicYear === null
+          ? ""
+          : `?academic_year=${encodeURIComponent(academicYear)}`;
+        const result = await apiFetch(`/api/verification-audit/students/${studentId}/revalidate${query}`, {
           method: "POST",
         });
         showToast(result.message, "success");

@@ -11,9 +11,18 @@ from flask_login import current_user, login_required
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
 from sqlalchemy import asc, desc, or_
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
-from models import Admin, Application, Document, ExportReport, Scholarship, Student, db
+from models import (
+    Admin,
+    Application,
+    DeletedApplication,
+    Document,
+    ExportReport,
+    Scholarship,
+    Student,
+    db,
+)
 from routes.helpers import (
     ALLOWED_STATUSES,
     EXCEL_COLUMNS,
@@ -39,6 +48,17 @@ NAMED_DOC_FIELDS = [
     ("doc_marksheet", "Marksheet"),
     ("doc_other", "Other Supporting Document"),
 ]
+
+
+def _archive_application(application: Application) -> None:
+    db.session.add(
+        DeletedApplication(
+            original_application_id=application.application_id,
+            academic_year=application.academic_year,
+            snapshot=application.to_dict(),
+        )
+    )
+    db.session.delete(application)
 
 
 def _save_application_documents(application: Application) -> tuple[list[Document], str | None]:
@@ -584,28 +604,13 @@ def api_delete_latest_import():
         return jsonify({"error": "No imported records are available to delete."}), 404
 
     deleted_count = 0
-    affected_student_ids: set[int] = set()
 
     for application_id in application_ids:
         application = db.session.get(Application, application_id)
         if not application:
             continue
-        affected_student_ids.add(application.student_id)
-        for doc in application.documents:
-            delete_upload_file(doc.document_path)
-        db.session.delete(application)
+        _archive_application(application)
         deleted_count += 1
-
-    db.session.flush()
-
-    deleted_students = 0
-    for student_id in affected_student_ids:
-        student = db.session.get(Student, student_id)
-        if student and not student.applications:
-            if student.photo_path:
-                delete_upload_file(student.photo_path)
-            db.session.delete(student)
-            deleted_students += 1
 
     db.session.commit()
     session.pop("latest_import_application_ids", None)
@@ -613,17 +618,11 @@ def api_delete_latest_import():
     return jsonify(
         {
             "message": (
-                f"Deleted {deleted_count} imported application record"
+                f"Moved {deleted_count} imported application record"
                 f"{'' if deleted_count == 1 else 's'}"
-                + (
-                    f" and {deleted_students} unreferenced student record"
-                    f"{'' if deleted_students == 1 else 's'}."
-                    if deleted_students
-                    else "."
-                )
+                " to Deleted Records."
             ),
             "deleted_count": deleted_count,
-            "deleted_students": deleted_students,
             "stats": get_dashboard_statistics(),
         }
     )
@@ -1094,13 +1093,11 @@ def api_bulk_applications():
     deleted_count = 0
     for application in applications:
         deleted_count += 1
-        for doc in application.documents:
-            delete_upload_file(doc.document_path)
-        db.session.delete(application)
+        _archive_application(application)
     db.session.commit()
     return jsonify(
         {
-            "message": f"{deleted_count} application record{'s' if deleted_count != 1 else ''} deleted successfully.",
+            "message": f"Moved {deleted_count} application record{'s' if deleted_count != 1 else ''} to Deleted Records.",
             "deleted_count": deleted_count,
             "stats": get_dashboard_statistics(),
         }
@@ -1113,15 +1110,115 @@ def api_delete_application(application_id: int):
     application = db.get_or_404(Application, application_id)
     formatted_id = application.formatted_application_id
 
-    for doc in application.documents:
-        delete_upload_file(doc.document_path)
-
-    db.session.delete(application)
+    _archive_application(application)
     db.session.commit()
     return jsonify(
         {
-            "message": f"Application {formatted_id} deleted successfully.",
+            "message": f"Application {formatted_id} moved to Deleted Records.",
             "stats": get_dashboard_statistics(),
+        }
+    )
+
+
+@applications_bp.route(
+    "/api/deleted-applications/<int:deleted_record_id>/restore", methods=["POST"]
+)
+@login_required
+def api_restore_deleted_application(deleted_record_id: int):
+    deleted_record = db.get_or_404(DeletedApplication, deleted_record_id)
+    snapshot = deleted_record.snapshot
+    student_id = snapshot["student_id"]
+    if not db.session.get(Student, student_id):
+        return (
+            jsonify(
+                {
+                    "error": "The student record no longer exists, so this application cannot be restored."
+                }
+            ),
+            409,
+        )
+
+    scholarship_id = snapshot.get("scholarship_id")
+    if scholarship_id is not None:
+        if not db.session.get(Scholarship, scholarship_id):
+            return (
+                jsonify(
+                    {
+                        "error": "The scholarship scheme no longer exists, so this application cannot be restored."
+                    }
+                ),
+                409,
+            )
+        duplicate = Application.query.filter_by(
+            student_id=student_id,
+            scholarship_id=scholarship_id,
+            academic_year=snapshot["academic_year"],
+        ).first()
+        if duplicate:
+            return (
+                jsonify(
+                    {
+                        "error": "An active application already exists for this student, scholarship, and academic year."
+                    }
+                ),
+                409,
+            )
+
+    application = Application(
+        sr_no=snapshot.get("sr_no"),
+        student_id=student_id,
+        scholarship_id=scholarship_id,
+        academic_year=snapshot["academic_year"],
+        application_date=date.fromisoformat(snapshot["application_date"]),
+        scholarship_amount=snapshot.get("scholarship_amount"),
+        cgpa=snapshot.get("cgpa") or 0,
+        percentage_grade=snapshot.get("percentage_grade"),
+        application_status=snapshot["application_status"],
+        admin_remarks=snapshot.get("admin_remarks") or None,
+        approval_remarks=snapshot.get("approval_remarks") or None,
+        rejection_reason=snapshot.get("rejection_reason") or None,
+        reviewed_by_admin_id=snapshot.get("reviewed_by_admin_id"),
+        reviewed_by_admin_username=snapshot.get("reviewed_by_admin_username") or None,
+        reviewed_at=(
+            datetime.fromisoformat(snapshot["reviewed_at"])
+            if snapshot.get("reviewed_at")
+            else None
+        ),
+    )
+    try:
+        db.session.add(application)
+        db.session.flush()
+
+        for doc in snapshot.get("documents", []):
+            db.session.add(
+                Document(
+                    application_id=application.application_id,
+                    document_name=doc["document_name"],
+                    document_path=doc["document_path"],
+                    upload_date=(
+                        datetime.fromisoformat(doc["upload_date"])
+                        if doc.get("upload_date")
+                        else datetime.now(timezone.utc)
+                    ),
+                )
+            )
+        db.session.delete(deleted_record)
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return (
+            jsonify(
+                {
+                    "error": "This application conflicts with an active record and could not be restored."
+                }
+            ),
+            409,
+        )
+
+    return jsonify(
+        {
+            "message": f"Application {application.formatted_application_id} restored successfully.",
+            "application": application.to_dict(),
         }
     )
 

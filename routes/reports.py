@@ -78,13 +78,18 @@ def _report_value(student, field, academic_year=None):
 
 
 def _report_filters():
+    academic_year = request.args.get("academic_year")
     return {
         "report_type": request.args.get("report_type", "complete").strip(),
         "keyword": request.args.get("keyword", "").strip(),
         "college": request.args.get("college", "").strip(),
         "course": request.args.get("course", "").strip(),
         "location": request.args.get("location", "").strip(),
-        "academic_year": get_current_academic_year(),
+        "academic_year": (
+            academic_year.strip() or None
+            if academic_year is not None
+            else get_current_academic_year()
+        ),
     }
 
 

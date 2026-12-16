@@ -1,7 +1,7 @@
 from flask import Blueprint, jsonify, render_template, request
 from flask_login import login_required
 
-from models import Scholarship, Student, db
+from models import DeletedApplication, Scholarship, Student, db
 from routes.helpers import (
     get_available_academic_years,
     get_current_academic_year,
@@ -125,5 +125,55 @@ def api_filter_options():
             "colleges": colleges,
             "academic_years": academic_years,
             "students": students,
+        }
+    )
+
+
+@dashboard_bp.route("/deleted-records")
+@login_required
+def deleted_records():
+    deleted_years = [
+        year
+        for (year,) in db.session.query(DeletedApplication.academic_year)
+        .distinct()
+        .order_by(DeletedApplication.academic_year.desc())
+        .all()
+    ]
+    academic_years = sorted(
+        set(get_available_academic_years()).union(deleted_years), reverse=True
+    )
+    requested_year = request.args.get("academic_year")
+    current_year = get_current_academic_year()
+    selected_academic_year = (
+        (requested_year or "")
+        if requested_year == "" or requested_year in academic_years
+        else current_year
+        if current_year in academic_years
+        else academic_years[0]
+        if academic_years
+        else ""
+    )
+    return render_template(
+        "deleted_records.html",
+        academic_years=academic_years,
+        selected_academic_year=selected_academic_year,
+    )
+
+
+@dashboard_bp.route("/api/deleted-applications")
+@login_required
+def api_deleted_applications():
+    academic_year = (request.args.get("academic_year") or "").strip()
+    query = DeletedApplication.query
+    if academic_year:
+        query = query.filter(DeletedApplication.academic_year == academic_year)
+    deleted_records = query.order_by(
+        DeletedApplication.deleted_at.desc(),
+        DeletedApplication.deleted_record_id.desc(),
+    ).all()
+    return jsonify(
+        {
+            "applications": [record.to_dict() for record in deleted_records],
+            "total": len(deleted_records),
         }
     )

@@ -12,6 +12,17 @@
 </head>
 <body>
   {% if current_user.is_authenticated %}
+  {% if "academic_year" in request.args %}
+    {% set nav_academic_year = request.args.get("academic_year") %}
+  {% elif selected_academic_year is defined %}
+    {% set nav_academic_year = selected_academic_year %}
+  {% elif filters is defined %}
+    {% set nav_academic_year = filters.academic_year %}
+  {% elif academic_year is defined %}
+    {% set nav_academic_year = academic_year %}
+  {% else %}
+    {% set nav_academic_year = none %}
+  {% endif %}
   <nav class="navbar navbar-expand-lg ssms-navbar sticky-top">
     <div class="container-fluid px-3 px-lg-4">
       <a class="navbar-brand d-flex align-items-center" href="{{ url_for('dashboard.index') }}">
@@ -26,18 +37,23 @@
       <div class="collapse navbar-collapse" id="mainNav">
         <ul class="navbar-nav me-auto ms-lg-4 gap-1">
           <li class="nav-item">
-            <a class="nav-link {% if request.endpoint == 'dashboard.index' %}active{% endif %}" href="{{ url_for('dashboard.index') }}">
+            <a id="navDashboard" class="nav-link {% if request.endpoint == 'dashboard.index' %}active{% endif %}" href="{{ url_for('dashboard.index', academic_year=nav_academic_year) }}">
               <i class="bi bi-speedometer2 me-1"></i> Dashboard
             </a>
           </li>
           <li class="nav-item">
-            <a class="nav-link {% if request.endpoint and request.endpoint.startswith('reports.') %}active{% endif %}" href="{{ url_for('reports.index') }}">
+            <a id="navReports" class="nav-link {% if request.endpoint and request.endpoint.startswith('reports.') %}active{% endif %}" href="{{ url_for('reports.index', academic_year=nav_academic_year) }}">
               <i class="bi bi-bar-chart-line-fill me-1"></i> Reports
             </a>
           </li>
           <li class="nav-item">
-            <a class="nav-link {% if request.endpoint and request.endpoint.startswith('verification.') %}active{% endif %}" href="{{ url_for('verification.index') }}">
+            <a id="navVerification" class="nav-link {% if request.endpoint and request.endpoint.startswith('verification.') %}active{% endif %}" href="{{ url_for('verification.index', academic_year=nav_academic_year) }}">
               <i class="bi bi-shield-check me-1"></i> Data Verification
+            </a>
+          </li>
+          <li class="nav-item">
+            <a id="navDeletedRecords" class="nav-link {% if request.endpoint == 'dashboard.deleted_records' %}active{% endif %}" href="{{ url_for('dashboard.deleted_records', academic_year=nav_academic_year) }}">
+              <i class="bi bi-trash3 me-1"></i> Deleted Records
             </a>
           </li>
           <li class="nav-item">

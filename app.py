@@ -15,7 +15,28 @@ from routes.verification import verification_bp
 
 def create_app(config_object=Config, init_db: bool = True) -> Flask:
     """Application factory for the Student Scholarship Management System."""
-    app = Flask(__name__)
+    if os.environ.get("VERCEL") == "1":
+        required_environment = (
+            "DATABASE_URL",
+            "SECRET_KEY",
+            "ADMIN_USERNAME",
+            "ADMIN_PASSWORD",
+        )
+        missing_environment = [
+            name for name in required_environment if not os.environ.get(name)
+        ]
+        if missing_environment:
+            missing = ", ".join(missing_environment)
+            raise RuntimeError(
+                f"Missing required Vercel environment variables: {missing}"
+            )
+        if len(os.environ["SECRET_KEY"]) < 32:
+            raise RuntimeError("SECRET_KEY must be at least 32 characters on Vercel.")
+
+    static_folder = os.path.join(
+        os.path.dirname(__file__), "public", "static"
+    )
+    app = Flask(__name__, static_folder=static_folder)
     app.config.from_object(config_object)
 
     os.makedirs(app.config["PHOTO_UPLOAD_FOLDER"], exist_ok=True)
@@ -78,4 +99,8 @@ def create_app(config_object=Config, init_db: bool = True) -> Flask:
 
 if __name__ == "__main__":
     application = create_app()
-    application.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)), debug=True)
+    application.run(
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", 5000)),
+        debug=os.environ.get("FLASK_DEBUG", "").lower() in {"1", "true"},
+    )

@@ -51,6 +51,22 @@ def login_as_admin(client):
     )
 
 
+def test_vercel_requires_production_environment(monkeypatch):
+    monkeypatch.setenv("VERCEL", "1")
+    for name in ("DATABASE_URL", "SECRET_KEY", "ADMIN_USERNAME", "ADMIN_PASSWORD"):
+        monkeypatch.delenv(name, raising=False)
+
+    with pytest.raises(RuntimeError, match="DATABASE_URL"):
+        create_app(TestConfig, init_db=False)
+
+
+def test_static_assets_serve_from_public_directory(client):
+    response = client.get("/static/css/style.css")
+
+    assert response.status_code == 200
+    assert b".ssms-navbar" in response.data
+
+
 def test_unauthorized_access_blocked(client):
     res_page = client.get("/dashboard")
     assert res_page.status_code == 302
@@ -81,6 +97,7 @@ def test_admin_login_and_logout(client):
     ok = login_as_admin(client)
     assert ok.status_code == 200
     assert b"Scholarship Applications Dashboard" in ok.data
+    assert b"Deleted Records" in ok.data
     assert b'id="btnDeleteImportedRecords" disabled' in ok.data
     assert b'id="card-total"' in ok.data
     assert b'id="card-approved"' in ok.data
@@ -372,7 +389,7 @@ def test_bulk_delete_applications(client):
     login_as_admin(client)
 
     created_ids = []
-    for index in range(1, 4):
+    for index in range(1, 5):
         create_res = client.post(
             "/api/applications",
             data={
@@ -387,7 +404,7 @@ def test_bulk_delete_applications(client):
                 "community_certificate_attached": "Yes",
                 "income_certificate_attached": "Yes",
                 "percentage_grade": "90%",
-                "academic_year": "I",
+                "academic_year": "II" if index == 4 else "I",
                 "application_status": "Pending",
             },
             content_type="multipart/form-data",
@@ -403,7 +420,21 @@ def test_bulk_delete_applications(client):
         json={"action": "delete", "application_ids": created_ids},
     )
     assert delete_res.status_code == 200
-    assert delete_res.get_json()["deleted_count"] == 3
+    assert delete_res.get_json()["deleted_count"] == 4
+    archived = client.get("/api/deleted-applications?academic_year=I").get_json()
+    assert archived["total"] == 3
+    assert client.get("/api/deleted-applications?academic_year=II").get_json()[
+        "total"
+    ] == 1
+    assert client.get("/api/applications?academic_year=I").get_json()["total_filtered"] == 0
+
+    restore_res = client.post(
+        f"/api/deleted-applications/{archived['applications'][0]['deleted_record_id']}/restore"
+    )
+    assert restore_res.status_code == 200
+    assert client.get("/api/deleted-applications?academic_year=I").get_json()["total"] == 2
+    assert client.get("/api/applications?academic_year=I").get_json()["total_filtered"] == 1
+
     assert client.post(
         "/api/applications/bulk",
         json={"action": "merge", "application_ids": created_ids[:2]},
@@ -441,6 +472,7 @@ def test_merge_selected_duplicate_students_preserves_applications_and_documents(
         db.session.flush()
         older_application = Application(
             student_id=older_student.student_id,
+            sr_no=392,
             scholarship_id=scholarship_id,
             academic_year="I",
             application_date=date.today(),
@@ -449,6 +481,7 @@ def test_merge_selected_duplicate_students_preserves_applications_and_documents(
         )
         newer_application = Application(
             student_id=newer_student.student_id,
+            sr_no=392,
             scholarship_id=scholarship_id,
             academic_year="I",
             application_date=date.today(),
@@ -514,6 +547,120 @@ def test_merge_selected_duplicate_students_preserves_applications_and_documents(
         } == {"Older certificate", "Newer certificate"}
         history = VerificationHistory.query.one()
         assert history.student_id == newer_id
+
+
+def test_verification_duplicates_require_exact_dashboard_rows_for_selected_year(
+    client, app_instance
+):
+    login_as_admin(client)
+    with app_instance.app_context():
+        students = [
+            Student(
+                register_number=f"EXACT-{index}",
+                student_name="Exact Match",
+                location="Chennai",
+                mobile_number="9876543210",
+                account_no="123456789012",
+                bank_name="Test Bank",
+                bank_branch="Main Branch",
+                ifsc_code="TEST0001234",
+                college_name="Exact College",
+                course="B.Tech",
+                current_year="II",
+                community="BC",
+                community_certificate_attached="Yes",
+                income="100000",
+                income_certificate_attached="Yes",
+            )
+            for index in range(1, 6)
+        ]
+        students[3].bank_branch = "Different Branch"
+        students[4].student_name = "Only One Student"
+        db.session.add_all(students)
+        db.session.flush()
+
+        statuses = ("Pending", "Pending", "Approved", "Pending")
+        db.session.add_all(
+            [
+                Application(
+                    student_id=student.student_id,
+                    sr_no=392,
+                    academic_year="2025",
+                    application_date=date(2025, 6, 1),
+                    cgpa=85,
+                    percentage_grade="85%",
+                    application_status=status,
+                )
+                for student, status in zip(students, statuses)
+            ]
+        )
+        repeated_applications = [
+            Application(
+                student_id=students[4].student_id,
+                sr_no=500,
+                academic_year="2025",
+                application_date=date(2025, 6, 1),
+                cgpa=85,
+                percentage_grade="85%",
+                application_status="Pending",
+            )
+            for _ in range(2)
+        ]
+        db.session.add_all(repeated_applications)
+        db.session.flush()
+        db.session.add_all(
+            [
+                Document(
+                    application_id=application.application_id,
+                    document_name=f"Duplicate document {index}",
+                    document_path=f"documents/duplicate-{index}.pdf",
+                )
+                for index, application in enumerate(repeated_applications, start=1)
+            ]
+        )
+        db.session.commit()
+        exact_student_ids = {students[0].student_id, students[1].student_id}
+        repeated_student_id = students[4].student_id
+
+    response = client.get(
+        "/api/verification-audit?academic_year=2025&issue=duplicates"
+    )
+    assert response.status_code == 200
+    records = response.get_json()["records"]
+    assert len(records) == 4
+    assert {
+        record["student_id"]
+        for record in records
+        if record["student_id"] != repeated_student_id
+    } == exact_student_ids
+    repeated_application_ids = {
+        record["application_id"]
+        for record in records
+        if record["student_id"] == repeated_student_id
+    }
+    assert len(repeated_application_ids) == 2
+    exact_application_ids = {
+        record["application_id"]
+        for record in records
+        if record["student_id"] in exact_student_ids
+    }
+    merge_response = client.post(
+        "/api/verification-audit/duplicates/merge?academic_year=2025",
+        json={"application_ids": sorted(exact_application_ids)},
+    )
+    assert merge_response.status_code == 200
+    repeated_merge = client.post(
+        "/api/verification-audit/duplicates/merge?academic_year=2025",
+        json={"application_ids": sorted(repeated_application_ids)},
+    )
+    assert repeated_merge.status_code == 200
+    with app_instance.app_context():
+        remaining_application = Application.query.filter_by(
+            student_id=repeated_student_id, academic_year="2025"
+        ).one()
+        assert {
+            document.document_name for document in remaining_application.documents
+        } == {"Duplicate document 1", "Duplicate document 2"}
 
 
 def test_empty_dashboard_stats_and_filters(client):
@@ -870,6 +1017,24 @@ def test_create_edit_status_delete_application_and_duplicate_guard(client, app_i
     del_res = client.delete(f"/api/applications/{new_app_id}")
     assert del_res.status_code == 200
     assert del_res.get_json()["stats"]["total_applications"] == 0
+    deleted_page = client.get("/deleted-records?academic_year=III")
+    assert deleted_page.status_code == 200
+    deleted_records = client.get(
+        "/api/deleted-applications?academic_year=III"
+    ).get_json()["applications"]
+    assert len(deleted_records) == 1
+    restored = client.post(
+        f"/api/deleted-applications/{deleted_records[0]['deleted_record_id']}/restore"
+    )
+    assert restored.status_code == 200
+    restored_documents = restored.get_json()["application"]["documents"]
+    assert len(restored_documents) == 1
+    assert client.get(
+        f"/documents/{restored_documents[0]['document_id']}/view"
+    ).status_code == 200
+    assert client.get("/api/applications?academic_year=III").get_json()[
+        "total_filtered"
+    ] == 1
 
 
 def test_applications_remain_unassigned_until_admin_selects_a_scheme(client, app_instance):
@@ -1205,6 +1370,13 @@ def test_csv_upload_and_excel_export(client, app_instance):
     assert delete_res.status_code == 200
     assert delete_res.get_json()["deleted_count"] == 1
     assert client.get("/api/applications/latest-import").get_json()["count"] == 0
+    deleted_import = client.get(
+        "/api/deleted-applications?academic_year=2025"
+    ).get_json()["applications"]
+    assert len(deleted_import) == 1
+    assert client.post(
+        f"/api/deleted-applications/{deleted_import[0]['deleted_record_id']}/restore"
+    ).status_code == 200
 
     # Verify CSV and XLSX template downloads
     assert client.get("/api/applications/csv-template").status_code == 200
@@ -1250,6 +1422,18 @@ def test_year_named_csv_upload_filters_dashboard_stats_and_exports(client, app_i
     assert b'<option value="2026" selected>2026</option>' in dashboard.data
     assert b'value="2025"' in dashboard.data
     assert b">2025</option>" in dashboard.data
+    dashboard_2025 = client.get("/dashboard?academic_year=2025")
+    for route in ("dashboard", "reports", "verification", "deleted-records"):
+        assert f'href="/{route}?academic_year=2025"'.encode() in dashboard_2025.data
+
+    reports_2025 = client.get("/reports?academic_year=2025")
+    assert b"Showing records for academic year 2025." in reports_2025.data
+    assert b"Student 2025" in reports_2025.data
+    assert b"Student 2026" not in reports_2025.data
+    verification_2025 = client.get("/api/verification-audit?academic_year=2025").get_json()
+    assert [row["student_name"] for row in verification_2025["records"]] == [
+        "Student 2025"
+    ]
 
     available_years = client.get("/api/filters/options").get_json()[
         "academic_years"
@@ -1298,6 +1482,17 @@ def test_year_named_csv_upload_filters_dashboard_stats_and_exports(client, app_i
     workbook_2026 = load_workbook(io.BytesIO(export_2026.data))
     assert workbook_2026.active.max_row == 2
     assert workbook_2026.active["D2"].value == "Student 2026"
+
+    deleted_2025 = client.delete(f"/api/applications/{application_2025_id}")
+    assert deleted_2025.status_code == 200
+    deleted_page_2025 = client.get("/deleted-records?academic_year=2025")
+    assert b'<option value="2025" selected>2025</option>' in deleted_page_2025.data
+    assert client.get("/api/deleted-applications?academic_year=2025").get_json()[
+        "total"
+    ] == 1
+    assert client.get("/api/deleted-applications?academic_year=2026").get_json()[
+        "total"
+    ] == 0
 
     invalid_filename = client.post(
         "/api/applications/upload-csv",
@@ -1864,6 +2059,7 @@ def test_verification_summary_filters_actions_and_audit_history(client, app_inst
             db.session.add(
                 Application(
                     student_id=student.student_id,
+                    sr_no=392 if register_number.startswith("TWIN-EXACT-") else None,
                     scholarship_id=scholarship_id,
                     academic_year="I",
                     application_date=date(2026, 1, 1),

@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+
+{% block title %}Deleted Records - HPCL{% endblock %}
+
+{% block content %}
+<header class="ssms-page-header d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3">
+  <div>
+    <h1 class="ssms-page-title">
+      <i class="bi bi-trash3-fill me-2 text-danger"></i>Deleted Records
+    </h1>
+    <p class="text-muted small mb-0">Applications deleted from the dashboard are kept here by academic year and can be restored.</p>
+  </div>
+  <a class="btn btn-ssms-blue btn-sm px-3 py-2" href="{{ url_for('dashboard.index', academic_year=selected_academic_year) }}">
+    <i class="bi bi-arrow-left me-1"></i> Back to Dashboard
+  </a>
+</header>
+
+<section class="ssms-panel">
+  <div class="ssms-panel-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+    <span><i class="bi bi-archive me-1"></i> Deleted Applications</span>
+    <div class="d-flex align-items-center gap-2">
+      <label class="small" for="deletedAcademicYear">Academic year</label>
+      <select class="form-select form-select-sm" id="deletedAcademicYear" style="width: 150px;">
+        <option value="">All Years</option>
+        {% for year in academic_years %}
+          <option value="{{ year }}" {% if year == selected_academic_year %}selected{% endif %}>{{ year }}</option>
+        {% endfor %}
+      </select>
+    </div>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-bordered ssms-table align-middle mb-0">
+      <thead>
+        <tr>
+          <th>Application</th>
+          <th>Academic Year</th>
+          <th>Student</th>
+          <th>College</th>
+          <th>Scholarship</th>
+          <th>Status</th>
+          <th>Deleted At</th>
+          <th class="text-center">Action</th>
+        </tr>
+      </thead>
+      <tbody id="deletedApplicationsTableBody">
+        <tr><td colspan="8" class="text-center py-4 text-muted">Loading deleted records...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="{{ url_for('static', filename='js/deleted_records.js') }}"></script>
+{% endblock %}

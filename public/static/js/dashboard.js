@@ -72,11 +72,17 @@
 
   function syncAcademicYearUrl() {
     const url = new URL(window.location.href);
-    url.searchParams.set(
-      "academic_year",
-      document.getElementById("filterAcademicYear").value
-    );
+    const academicYear = document.getElementById("filterAcademicYear").value;
+    url.searchParams.set("academic_year", academicYear);
     window.history.replaceState({}, "", url);
+
+    ["navDashboard", "navReports", "navVerification", "navDeletedRecords"].forEach((id) => {
+      const link = document.getElementById(id);
+      if (!link) return;
+      const targetUrl = new URL(link.href);
+      targetUrl.searchParams.set("academic_year", academicYear);
+      link.href = targetUrl.toString();
+    });
   }
 
   function updateAcademicYearOptions(years, preferredAcademicYear = null) {
@@ -518,7 +524,7 @@
     const confirmButton = document.getElementById("btnConfirmDelete");
     confirmButton.className = "btn btn-danger btn-sm px-3";
     document.getElementById("deleteConfirmText").textContent =
-      `Permanently delete ${count} selected application record${count === 1 ? "" : "s"} and their uploaded documents?`;
+      `Move ${count} selected application record${count === 1 ? "" : "s"} to Deleted Records?`;
     confirmButton.textContent = "Delete Selected";
     modals.deleteConfirm.show();
   }
@@ -804,7 +810,7 @@
     state.bulkDeleteSelected = false;
     state.deleteImportedRecords = true;
     document.getElementById("deleteConfirmText").textContent =
-      `Delete all ${count} application record${count === 1 ? "" : "s"} from the most recently uploaded CSV/Excel file?`;
+      `Move all ${count} application record${count === 1 ? "" : "s"} from the most recently uploaded CSV/Excel file to Deleted Records?`;
     document.getElementById("btnConfirmDelete").textContent = "Delete Imported Records";
     modals.deleteConfirm.show();
   });
@@ -888,7 +894,7 @@
       state.deleteImportedRecords = false;
       const label = deleteBtn.getAttribute("data-label");
       document.getElementById("deleteConfirmText").textContent =
-        `Are you sure you want to permanently delete the application record for ${label} and its uploaded documents?`;
+        `Move the application record for ${label} to Deleted Records?`;
       document.getElementById("btnConfirmDelete").textContent = "Delete Record";
       modals.deleteConfirm.show();
       return;

@@ -125,7 +125,7 @@ def _student_issues(student):
 
 
 def _duplicate_groups(students, academic_year=None):
-    groups = defaultdict(set)
+    groups = defaultdict(list)
     for student in students:
         applications = [
             application
@@ -134,40 +134,59 @@ def _duplicate_groups(students, academic_year=None):
         ]
         if academic_year is not None and not applications:
             continue
-        applications = applications or [None]
         for application in applications:
-            percentage_grade = ""
-            if application:
-                percentage_grade = application.percentage_grade or (
-                    f"{float(application.cgpa):g}" if application.cgpa is not None else ""
-                )
             values = (
-                student.location,
-                student.college_name,
+                application.academic_year,
+                (
+                    application.sr_no
+                    if application.sr_no is not None
+                    else application.application_id
+                ),
+                student.location or "-",
+                student.college_name or "-",
                 student.student_name,
-                student.course or student.degree or "",
-                student.current_year,
-                student.community,
+                student.course or student.degree or "-",
+                student.current_year or "-",
+                student.community or "-",
                 student.community_certificate_attached or "No",
-                student.income,
+                student.income or "-",
                 student.income_certificate_attached or "No",
-                percentage_grade,
-                student.bank_name,
-                student.bank_branch,
-                student.account_no,
-                student.ifsc_code,
-                student.mobile_number,
+                (
+                    application.display_percentage_grade
+                    or application.percentage_grade
+                    or application.cgpa
+                    or "-"
+                ),
+                student.bank_name or "-",
+                student.bank_branch or "-",
+                student.account_no or "-",
+                student.ifsc_code or "-",
+                student.mobile_number or "-",
+                application.application_status,
+                (
+                    (
+                        application.approval_remarks or application.admin_remarks
+                        or ""
+                    )
+                    if application.application_status == "Correction Required"
+                    else ""
+                )
             )
-            signature = tuple(
-                " ".join(_text(value).casefold().split()) for value in values
-            )
-            groups[signature].add(student.student_id)
+            groups[values].append((student, application))
 
-    return [student_ids for student_ids in groups.values() if len(student_ids) > 1]
+    return [
+        matching_rows
+        for matching_rows in groups.values()
+        if len(matching_rows) > 1
+    ]
 
 
 def _duplicate_student_ids(students, academic_year=None):
-    return set().union(*_duplicate_groups(students, academic_year))
+    return {
+        student.student_id
+        for group in _duplicate_groups(students, academic_year)
+        for student, _ in group
+    }
 
 
 def _students_awaiting_revalidation():
@@ -199,9 +218,13 @@ def _masked_account(value):
     return f"••••{normalized[-4:]}" if len(normalized) > 4 else "••••"
 
 
+def _requested_academic_year():
+    if "academic_year" in request.args:
+        return request.args.get("academic_year", "").strip() or None
+    return get_current_academic_year()
+
+
 def _verification_results(academic_year=None):
-    if academic_year is None:
-        academic_year = get_current_academic_year()
     student_query = Student.query
     if academic_year:
         student_query = student_query.filter(
@@ -213,7 +236,13 @@ def _verification_results(academic_year=None):
         visible_student_ids
     )
     issue_map = {student.student_id: _student_issues(student) for student in students}
-    for student_id in _duplicate_student_ids(students, academic_year):
+    duplicate_groups = _duplicate_groups(students, academic_year)
+    duplicate_student_ids = {
+        student.student_id
+        for group in duplicate_groups
+        for student, _ in group
+    }
+    for student_id in duplicate_student_ids:
         issue_map[student_id].append("duplicate")
 
     for student_id, codes in issue_map.items():
@@ -238,6 +267,9 @@ def _verification_results(academic_year=None):
         records.append(
             {
                 "student_id": student.student_id,
+                "application_id": (
+                    latest_application.application_id if latest_application else None
+                ),
                 "sr_no": (
                     latest_application.sr_no
                     if latest_application and latest_application.sr_no is not None
@@ -262,6 +294,20 @@ def _verification_results(academic_year=None):
                 "issues": [ISSUES[code] for code in codes],
             }
         )
+    records_by_student_id = {
+        record["student_id"]: record for record in records
+    }
+    duplicate_records = []
+    for group in duplicate_groups:
+        for student, application in group:
+            record = dict(records_by_student_id[student.student_id])
+            record["application_id"] = application.application_id
+            record["sr_no"] = (
+                application.sr_no
+                if application.sr_no is not None
+                else application.application_id
+            )
+            duplicate_records.append(record)
 
     counts = {}
     for key, _, issue_codes in FILTERS:
@@ -277,6 +323,7 @@ def _verification_results(academic_year=None):
                 for record in records
             )
 
+    counts["duplicates"] = len(duplicate_records)
     counts["invalid_ifsc"] = sum(
         "invalid_ifsc" in record["issue_codes"] for record in records
     )
@@ -290,7 +337,7 @@ def _verification_results(academic_year=None):
         "invalid_ifsc": counts["invalid_ifsc"],
         "duplicates": counts["duplicates"],
     }
-    return students, records, issue_map, counts, summary
+    return students, records, issue_map, counts, summary, duplicate_records
 
 
 def _filter_records(records, selected_filter):
@@ -311,15 +358,26 @@ def _filter_records(records, selected_filter):
     ]
 
 
-def _results_payload(selected_filter="all"):
-    students, records, issue_map, counts, summary = _verification_results()
+def _results_payload(selected_filter="all", academic_year=None):
+    (
+        students,
+        records,
+        issue_map,
+        counts,
+        summary,
+        duplicate_records,
+    ) = _verification_results(academic_year)
     return {
-        "records": _filter_records(records, selected_filter),
+        "records": (
+            duplicate_records
+            if selected_filter == "duplicates"
+            else _filter_records(records, selected_filter)
+        ),
         "counts": counts,
         "summary": summary,
         "total": counts[selected_filter],
         "selected_filter": selected_filter,
-        "academic_year": get_current_academic_year(),
+        "academic_year": academic_year,
     }, students, issue_map
 
 
@@ -342,7 +400,7 @@ def index():
     return render_template(
         "verification.html",
         verification_filters=FILTERS,
-        academic_year=get_current_academic_year(),
+        academic_year=_requested_academic_year(),
     )
 
 
@@ -352,7 +410,7 @@ def api_verification_audit():
     selected_filter = request.args.get("issue", "all")
     if selected_filter not in FILTER_KEYS:
         return jsonify({"error": "Unknown verification filter."}), 400
-    payload, _, _ = _results_payload(selected_filter)
+    payload, _, _ = _results_payload(selected_filter, _requested_academic_year())
     return jsonify(payload)
 
 
@@ -362,41 +420,83 @@ def api_verification_audit():
 @login_required
 def api_merge_duplicate_students():
     payload = request.get_json(silent=True) or {}
-    raw_ids = payload.get("student_ids")
+    raw_application_ids = payload.get("application_ids")
+    application_mode = isinstance(raw_application_ids, list)
+    raw_ids = raw_application_ids if application_mode else payload.get("student_ids")
     if not isinstance(raw_ids, list):
-        return jsonify({"error": "student_ids must be a list."}), 400
+        return jsonify({"error": "Select duplicate records to merge."}), 400
 
     selected_ids = set()
     for raw_id in raw_ids:
         try:
-            student_id = int(raw_id)
+            record_id = int(raw_id)
         except (TypeError, ValueError):
-            return jsonify({"error": "Every selected student ID must be an integer."}), 400
-        selected_ids.add(student_id)
+            return jsonify({"error": "Every selected record ID must be an integer."}), 400
+        selected_ids.add(record_id)
 
     if len(selected_ids) < 2:
-        return jsonify({"error": "Select at least two duplicate student records to merge."}), 400
+        return jsonify({"error": "Select at least two duplicate records to merge."}), 400
 
-    selected_students = Student.query.filter(
-        Student.student_id.in_(selected_ids)
-    ).all()
-    if len(selected_students) != len(selected_ids):
-        return jsonify({"error": "One or more selected student records were not found."}), 404
+    selected_applications = []
+    if application_mode:
+        selected_applications = Application.query.filter(
+            Application.application_id.in_(selected_ids)
+        ).all()
+        if len(selected_applications) != len(selected_ids):
+            return jsonify({"error": "One or more selected application rows were not found."}), 404
+        selected_student_ids = {
+            application.student_id for application in selected_applications
+        }
+    else:
+        selected_student_ids = selected_ids
 
-    academic_year = get_current_academic_year()
+    academic_year = _requested_academic_year()
     all_students = Student.query.order_by(Student.student_id.asc()).all()
-    duplicate_group = next(
-        (
-            group
-            for group in _duplicate_groups(all_students, academic_year)
-            if selected_ids.issubset(group)
-        ),
-        None,
+    duplicate_groups = _duplicate_groups(all_students, academic_year)
+    selected_duplicate_group = any(
+        selected_ids.issubset(
+            {application.application_id for _, application in group}
+            if application_mode
+            else {student.student_id for student, _ in group}
+        )
+        for group in duplicate_groups
     )
-    if duplicate_group is None:
+    if not selected_duplicate_group:
         return jsonify(
             {"error": "Select records from the same exact duplicate group to merge."}
         ), 400
+
+    selected_students = Student.query.filter(
+        Student.student_id.in_(selected_student_ids)
+    ).all()
+    if len(selected_students) != len(selected_student_ids):
+        return jsonify({"error": "One or more selected student records were not found."}), 404
+
+    if application_mode and len(selected_student_ids) == 1:
+        keeper_application = max(
+            selected_applications, key=lambda application: application.application_id
+        )
+        for application in selected_applications:
+            if application.application_id == keeper_application.application_id:
+                continue
+            for document in list(application.documents):
+                document.application = keeper_application
+            db.session.delete(application)
+        db.session.commit()
+        return jsonify(
+            {
+                "message": (
+                    f"Merged {len(selected_applications)} duplicate application rows; "
+                    f"kept {keeper_application.formatted_application_id}."
+                ),
+                "kept_student_id": keeper_application.student_id,
+                "merged_student_count": 0,
+                "merged_application_count": len(selected_applications) - 1,
+            }
+        )
+
+    if len(selected_student_ids) < 2:
+        return jsonify({"error": "Select at least two duplicate student records to merge."}), 400
 
     keeper = max(selected_students, key=lambda student: student.student_id)
     older_students = sorted(
@@ -442,7 +542,7 @@ def api_merge_duplicate_students():
             if field == "register_number":
                 conflict = Student.query.filter(
                     Student.register_number == older_value,
-                    Student.student_id.notin_(selected_ids),
+                    Student.student_id.notin_(selected_student_ids),
                 ).first()
                 if conflict:
                     continue
@@ -488,16 +588,38 @@ def api_merge_duplicate_students():
         )
         db.session.delete(older_student)
 
+    merged_duplicate_row_count = 0
+    if application_mode:
+        db.session.flush()
+        remaining_selected_applications = [
+            application
+            for application_id in selected_ids
+            if (application := db.session.get(Application, application_id)) is not None
+        ]
+        if len(remaining_selected_applications) > 1:
+            keeper_application = max(
+                remaining_selected_applications,
+                key=lambda application: application.application_id,
+            )
+            for application in remaining_selected_applications:
+                if application.application_id == keeper_application.application_id:
+                    continue
+                for document in list(application.documents):
+                    document.application = keeper_application
+                db.session.delete(application)
+                merged_duplicate_row_count += 1
+
     db.session.commit()
     return jsonify(
         {
             "message": (
-                f"Merged {len(selected_ids)} duplicate student records into "
+                f"Merged {len(selected_student_ids)} duplicate student records into "
                 f"student #{keeper.student_id}; kept the newest record."
             ),
             "kept_student_id": keeper.student_id,
             "merged_student_count": len(older_students),
             "merged_application_count": duplicate_application_count,
+            "merged_duplicate_row_count": merged_duplicate_row_count,
         }
     )
 
@@ -505,7 +627,7 @@ def api_merge_duplicate_students():
 @verification_bp.route("/api/verification-audit/visualisations")
 @login_required
 def api_verification_visualisations():
-    academic_year = get_current_academic_year()
+    academic_year = _requested_academic_year()
     course_value = func.coalesce(
         func.nullif(func.trim(Student.course), ""),
         func.nullif(func.trim(Student.degree), ""),
@@ -583,9 +705,9 @@ def api_editable_student(student_id):
 @login_required
 def api_verify_student(student_id):
     db.get_or_404(Student, student_id)
-    _, _, issue_map, _, _ = _verification_results()
+    _, _, issue_map, _, _, _ = _verification_results(_requested_academic_year())
     if student_id not in issue_map:
-        return jsonify({"error": "Student is not in the current academic year."}), 404
+        return jsonify({"error": "Student is not in the selected academic year."}), 404
     current_issues = [ISSUES[code] for code in issue_map[student_id]]
     _record_history(
         student_id,
@@ -607,9 +729,9 @@ def api_verify_student(student_id):
 @login_required
 def api_revalidate_student(student_id):
     db.get_or_404(Student, student_id)
-    _, _, issue_map, _, _ = _verification_results()
+    _, _, issue_map, _, _, _ = _verification_results(_requested_academic_year())
     if student_id not in issue_map:
-        return jsonify({"error": "Student is not in the current academic year."}), 404
+        return jsonify({"error": "Student is not in the selected academic year."}), 404
     current_issues = [ISSUES[code] for code in issue_map[student_id]]
     if current_issues:
         return jsonify(

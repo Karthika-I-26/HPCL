@@ -10,7 +10,7 @@
     </h1>
     <p class="text-muted small mb-0">Identifies missing fields, invalid IFSC or mobile numbers, duplicate records, and missing certificates. Records are never auto-deleted.</p>
     <p class="text-muted small mb-0 mt-1">
-      {% if academic_year %}Showing records for academic year {{ academic_year }}.{% else %}No calendar-year records are available; showing all student records.{% endif %}
+      {% if academic_year %}Showing records for academic year {{ academic_year }}.{% elif "academic_year" in request.args %}Showing records for all academic years.{% else %}No calendar-year records are available; showing all student records.{% endif %}
     </p>
     <p class="text-muted small mb-0 mt-1">IFSC checks validate format only; they do not confirm account status, bank ownership, or a student's account.</p>
   </div>
@@ -21,7 +21,7 @@
     <span id="verification-filter-heading"><i class="bi bi-funnel-fill me-1"></i> Filter Verification Audit by Issue:</span>
   </div>
   <div class="p-3">
-    <p class="form-text mb-2">A duplicate is flagged only when every compared student field matches; existing application grade values are included when available.</p>
+    <p class="form-text mb-2">A duplicate is flagged only when all displayed application and student data columns match exactly. Row numbers and action controls are not compared.</p>
     <div class="verification-filter-list" role="group" aria-label="Filter audited records by issue">
       {% for key, label, issue_codes in verification_filters %}
         <button type="button" class="btn btn-sm verification-filter-button {% if key == 'all' %}active{% endif %}" data-audit-filter="{{ key }}" aria-pressed="{{ 'true' if key == 'all' else 'false' }}">

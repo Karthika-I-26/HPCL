@@ -10,7 +10,7 @@
     </h1>
     <p class="text-muted small mb-0">Generate grouped or certificate-status reports, filter records, and export to Excel, CSV, or Print.</p>
     <p class="text-muted small mb-0 mt-1">
-      {% if filters.academic_year %}Showing records for academic year {{ filters.academic_year }}.{% else %}No calendar-year records are available; showing all student records.{% endif %}
+      {% if filters.academic_year %}Showing records for academic year {{ filters.academic_year }}.{% elif "academic_year" in request.args %}Showing records for all academic years.{% else %}No calendar-year records are available; showing all student records.{% endif %}
     </p>
   </div>
 </header>
@@ -20,6 +20,7 @@
     <span id="report-filters-title"><i class="bi bi-funnel-fill me-1"></i> Report Filters</span>
   </div>
   <form method="get" action="{{ url_for('reports.index') }}" class="p-3 p-lg-4">
+    <input type="hidden" name="academic_year" value="{{ filters.academic_year or '' }}">
     <div class="row g-3">
       <div class="col-12 col-md-6 col-xl-4">
         <label class="form-label-compact" for="reportType">Report Type</label>
@@ -80,10 +81,10 @@
       <span class="badge bg-light text-dark ms-2">{{ total }} matching record{{ '' if total == 1 else 's' }}</span>
     </div>
     <div class="d-flex flex-wrap gap-2 report-export-actions">
-      <a class="btn btn-sm btn-light text-primary" href="{{ url_for('reports.export_report', export_format='xlsx', **filters) }}">
+      <a class="btn btn-sm btn-light text-primary" href="{{ url_for('reports.export_report', export_format='xlsx', report_type=filters.report_type, keyword=filters.keyword, college=filters.college, course=filters.course, location=filters.location, academic_year=filters.academic_year or '') }}">
         <i class="bi bi-file-earmark-excel me-1"></i> Excel
       </a>
-      <a class="btn btn-sm btn-light text-primary" href="{{ url_for('reports.export_report', export_format='csv', **filters) }}">
+      <a class="btn btn-sm btn-light text-primary" href="{{ url_for('reports.export_report', export_format='csv', report_type=filters.report_type, keyword=filters.keyword, college=filters.college, course=filters.course, location=filters.location, academic_year=filters.academic_year or '') }}">
         <i class="bi bi-filetype-csv me-1"></i> CSV
       </a>
       <button type="button" class="btn btn-sm btn-light text-primary" id="printReport">
