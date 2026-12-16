@@ -30,7 +30,7 @@ Vercel detects the Flask application through the root `wsgi.py` entrypoint. Stat
    - `ADMIN_USERNAME` and `ADMIN_PASSWORD`: the initial administrator credentials. The administrator is created on first database initialization; change the password after signing in.
 3. Deploy from Vercel or push to the connected GitHub branch.
 
-On a new, empty Supabase database, SQLAlchemy creates the application tables at startup. Existing data in a local MySQL database is not migrated automatically; migrate it separately before directing the deployed app at that database.
+Vercel skips schema creation and demo seeding during normal startup to keep cold starts fast. For a brand-new, empty Supabase database only, temporarily set `VERCEL_DB_INIT=1` for the first deployment, then remove that variable after the tables and initial admin/scholarship records are created. Existing data in a local MySQL database is not migrated automatically; migrate it separately before directing the deployed app at that database.
 
 The local MySQL database and uploaded files are not included in GitHub. Vercel's `/tmp` directory is temporary and is used only so runtime file operations work; it is **not persistent storage**. Student uploads, deleted-record attachments, and saved report exports can disappear between invocations. Before using real student data, connect a durable, access-controlled object-storage service and update file upload/download handling to use it. Migrate any existing local database and files separately; do not commit them to GitHub.
 

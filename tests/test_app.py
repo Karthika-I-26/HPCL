@@ -5,6 +5,7 @@ import unittest
 from datetime import date
 
 import pytest
+from sqlalchemy import event
 
 from app import create_app
 from config import TestConfig, build_database_uri, build_engine_options
@@ -58,6 +59,28 @@ def test_vercel_requires_production_environment(monkeypatch):
 
     with pytest.raises(RuntimeError, match="DATABASE_URL"):
         create_app(TestConfig, init_db=False)
+
+
+def test_vercel_skips_database_initialization_by_default(monkeypatch, tmp_path):
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://db.example/test")
+    monkeypatch.setenv("SECRET_KEY", "a" * 40)
+    monkeypatch.setenv("ADMIN_USERNAME", "admin")
+    monkeypatch.setenv("ADMIN_PASSWORD", "long-test-password")
+
+    def unexpected_initialization(*args, **kwargs):
+        raise AssertionError("Vercel startup should not initialize the database.")
+
+    monkeypatch.setattr("app.db.create_all", unexpected_initialization)
+    monkeypatch.setattr("app.seed_initial_data", unexpected_initialization)
+
+    class VercelTestConfig(TestConfig):
+        UPLOAD_FOLDER = str(tmp_path / "uploads")
+        PHOTO_UPLOAD_FOLDER = str(tmp_path / "uploads" / "photos")
+        DOCUMENT_UPLOAD_FOLDER = str(tmp_path / "uploads" / "documents")
+        REPORTS_FOLDER = str(tmp_path / "reports")
+
+    create_app(VercelTestConfig)
 
 
 def test_supabase_transaction_pooler_database_configuration(monkeypatch):
@@ -1299,6 +1322,65 @@ def test_csrf_protection_and_path_traversal_guard():
             assert safe_resolve_upload("documents/sample.pdf") is not None
             db.session.remove()
             db.engine.dispose()
+
+
+def test_csv_import_batches_database_lookups(client, app_instance):
+    login_as_admin(client)
+    with app_instance.app_context():
+        scholarship = Scholarship.query.first()
+        scholarship_id = scholarship.scholarship_id
+        for index in range(5):
+            student = Student(
+                student_name=f"Batch Import Student {index}",
+                college_name="Batch Import College",
+                mobile_number=f"998800000{index}",
+                current_year="II",
+            )
+            db.session.add(student)
+            db.session.flush()
+            db.session.add(
+                Application(
+                    student_id=student.student_id,
+                    scholarship_id=scholarship.scholarship_id,
+                    academic_year="2025",
+                    application_date=date(2025, 1, 1),
+                    cgpa=80,
+                )
+            )
+        db.session.commit()
+        engine = db.engine
+
+    statements = []
+
+    def record_selects(connection, cursor, statement, parameters, context, executemany):
+        normalized = " ".join(statement.lower().split())
+        if normalized.startswith("select"):
+            statements.append(normalized)
+
+    event.listen(engine, "before_cursor_execute", record_selects)
+    rows = [
+        "Student Name,College,Year,Mobile Number,Percentage / Grade (CGPA)",
+        *[
+            f"Batch Import Student {index},Batch Import College,II,998800000{index},80"
+            for index in range(5)
+        ],
+    ]
+    try:
+        response = client.post(
+            "/api/applications/upload-csv",
+            data={
+                "csv_file": (io.BytesIO("\n".join(rows).encode()), "batch_2025.csv"),
+                "scholarship_id": str(scholarship_id),
+            },
+            content_type="multipart/form-data",
+        )
+    finally:
+        event.remove(engine, "before_cursor_execute", record_selects)
+
+    assert response.status_code == 200
+    assert response.get_json()["updated_count"] == 5
+    assert sum(" from students " in f" {sql} " for sql in statements) == 1
+    assert sum(" from applications " in f" {sql} " for sql in statements) <= 3
 
 
 def test_csv_upload_and_excel_export(client, app_instance):

@@ -407,9 +407,10 @@ def get_available_academic_years() -> list[str]:
     ]
 
 
-def get_current_academic_year() -> str | None:
+def get_current_academic_year(academic_years: list[str] | None = None) -> str | None:
     """Return the latest uploaded or available calendar year for year-scoped pages."""
-    academic_years = get_available_academic_years()
+    if academic_years is None:
+        academic_years = get_available_academic_years()
     latest_uploaded_year = session.get("latest_uploaded_academic_year")
     if latest_uploaded_year in academic_years:
         return latest_uploaded_year

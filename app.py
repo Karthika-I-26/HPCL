@@ -13,7 +13,7 @@ from routes.students import students_bp
 from routes.verification import verification_bp
 
 
-def create_app(config_object=Config, init_db: bool = True) -> Flask:
+def create_app(config_object=Config, init_db: bool | None = None) -> Flask:
     """Application factory for the Student Scholarship Management System."""
     if os.environ.get("VERCEL") == "1":
         required_environment = (
@@ -89,6 +89,12 @@ def create_app(config_object=Config, init_db: bool = True) -> Flask:
     app.register_blueprint(applications_bp)
     app.register_blueprint(reports_bp)
     app.register_blueprint(verification_bp)
+
+    if init_db is None:
+        init_db = (
+            os.environ.get("VERCEL") != "1"
+            or os.environ.get("VERCEL_DB_INIT") == "1"
+        )
 
     if init_db:
         with app.app_context():

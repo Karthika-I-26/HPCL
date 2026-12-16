@@ -744,7 +744,6 @@
   });
 
   document.getElementById("btnOpenCsvModal").addEventListener("click", async () => {
-    await refreshFilterDropdowns();
     document.getElementById("uploadCsvForm").reset();
     document.getElementById("csvUploadAlert").classList.add("d-none");
     updateCsvAcademicYearFromFilename();

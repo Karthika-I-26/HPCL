@@ -15,7 +15,7 @@ dashboard_bp = Blueprint("dashboard", __name__)
 @login_required
 def index():
     academic_years = get_available_academic_years()
-    latest_academic_year = get_current_academic_year() or ""
+    latest_academic_year = get_current_academic_year(academic_years) or ""
 
     if "academic_year" in request.args:
         requested_year = request.args.get("academic_year", "")
@@ -27,7 +27,13 @@ def index():
     else:
         selected_academic_year = latest_academic_year
 
-    stats = get_dashboard_statistics(selected_academic_year or None)
+    stats = {
+        "total_applications": 0,
+        "approved_applications": 0,
+        "correction_required_applications": 0,
+        "pending_applications": 0,
+        "rejected_applications": 0,
+    }
     scholarships = Scholarship.query.order_by(Scholarship.scholarship_name.asc()).all()
     departments = [
         row[0]
@@ -53,7 +59,6 @@ def index():
         .all()
         if row[0]
     ]
-    students = Student.query.order_by(Student.student_name.asc()).all()
     return render_template(
         "dashboard.html",
         stats=stats,
@@ -64,7 +69,6 @@ def index():
         academic_years=academic_years,
         selected_academic_year=selected_academic_year,
         latest_academic_year=latest_academic_year,
-        students=students,
     )
 
 
@@ -108,15 +112,6 @@ def api_filter_options():
         if row[0]
     ]
     academic_years = get_available_academic_years()
-    students = [
-        {
-            "student_id": s.student_id,
-            "student_name": s.student_name,
-            "department": s.department,
-            "location": s.location,
-        }
-        for s in Student.query.order_by(Student.student_name.asc()).all()
-    ]
     return jsonify(
         {
             "scholarships": scholarships,
@@ -124,7 +119,6 @@ def api_filter_options():
             "locations": locations,
             "colleges": colleges,
             "academic_years": academic_years,
-            "students": students,
         }
     )
 

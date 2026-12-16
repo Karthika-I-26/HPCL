@@ -10,8 +10,9 @@ from flask import Blueprint, Response, current_app, jsonify, render_template, re
 from flask_login import current_user, login_required
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
-from sqlalchemy import asc, desc, or_
+from sqlalchemy import asc, desc, or_, tuple_
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import joinedload, lazyload, selectinload
 
 from models import (
     Admin,
@@ -155,7 +156,12 @@ def _query_filtered_applications(args):
     sort_dir = (args.get("sort_dir") or "asc").strip().lower()
 
     query = (
-        Application.query.join(
+        Application.query.options(
+            joinedload(Application.student).selectinload(Student.applications),
+            joinedload(Application.scholarship),
+            selectinload(Application.documents),
+        )
+        .join(
             Student, Application.student_id == Student.student_id
         ).outerjoin(
             Scholarship, Application.scholarship_id == Scholarship.scholarship_id
@@ -474,10 +480,9 @@ def api_upload_csv():
     scholarship_by_name = {
         s.scholarship_name.strip().lower(): s for s in Scholarship.query.all()
     }
+    case_insensitive_student_keys = db.engine.dialect.name == "mysql"
 
-    created_count = 0
-    updated_count = 0
-    imported_application_ids: list[int] = []
+    prepared_rows: list[tuple[tuple[str, str], dict, Scholarship | None, dict]] = []
     row_errors: list[str] = []
 
     for idx, row in enumerate(rows, start=1):
@@ -521,11 +526,78 @@ def api_upload_csv():
         if app_errs:
             row_errors.append(f"Row {row_num}: {' '.join(app_errs)}")
             continue
+        student_key = (
+            student_cleaned["student_name"],
+            student_cleaned["mobile_number"],
+        )
+        if case_insensitive_student_keys:
+            student_key = tuple(value.casefold() for value in student_key)
+        prepared_rows.append((student_key, student_cleaned, sch, app_cleaned))
 
-        student = Student.query.filter_by(
-            student_name=student_cleaned["student_name"],
-            mobile_number=student_cleaned["mobile_number"],
-        ).first()
+    if row_errors:
+        return jsonify({"error": row_errors[0], "errors": row_errors}), 400
+
+    student_keys = list(dict.fromkeys(item[0] for item in prepared_rows))
+    students_by_key: dict[tuple[str, str], Student] = {}
+    for offset in range(0, len(student_keys), 400):
+        batch = student_keys[offset : offset + 400]
+        existing_students = (
+            Student.query.options(lazyload(Student.applications))
+            .filter(
+                tuple_(Student.student_name, Student.mobile_number).in_(batch)
+            )
+            .order_by(Student.student_id.asc())
+            .all()
+        )
+        for student in existing_students:
+            student_key = (student.student_name, student.mobile_number)
+            if case_insensitive_student_keys:
+                student_key = tuple(value.casefold() for value in student_key)
+            students_by_key.setdefault(student_key, student)
+
+    student_ids_by_key = {
+        key: student.student_id
+        for key, student in students_by_key.items()
+    }
+    key_by_student_id = {
+        student_id: key for key, student_id in student_ids_by_key.items()
+    }
+    application_pairs = list(
+        dict.fromkeys(
+            (student_ids_by_key[student_key], scholarship.scholarship_id)
+            for student_key, _, scholarship, _ in prepared_rows
+            if scholarship and student_key in student_ids_by_key
+        )
+    )
+    applications_by_key: dict[tuple[tuple[str, str], int, str], Application] = {}
+    for offset in range(0, len(application_pairs), 400):
+        batch = application_pairs[offset : offset + 400]
+        existing_applications = (
+            Application.query.filter(
+                Application.academic_year == default_year,
+                tuple_(
+                    Application.student_id, Application.scholarship_id
+                ).in_(batch),
+            )
+            .order_by(Application.application_id.asc())
+            .all()
+        )
+        for application in existing_applications:
+            student_key = key_by_student_id.get(application.student_id)
+            if student_key is not None and application.scholarship_id is not None:
+                applications_by_key[
+                    (
+                        student_key,
+                        application.scholarship_id,
+                        application.academic_year,
+                    )
+                ] = application
+
+    created_count = 0
+    updated_count = 0
+    imported_applications: list[Application] = []
+    for student_key, student_cleaned, scholarship, app_cleaned in prepared_rows:
+        student = students_by_key.get(student_key)
         if student:
             for field, val in student_cleaned.items():
                 if val is not None:
@@ -533,33 +605,35 @@ def api_upload_csv():
         else:
             student = Student(**student_cleaned)
             db.session.add(student)
-            db.session.flush()
+            students_by_key[student_key] = student
 
+        application_key = (
+            (student_key, scholarship.scholarship_id, app_cleaned["academic_year"])
+            if scholarship
+            else None
+        )
         existing_app = (
-            Application.query.filter_by(
-                student_id=student.student_id,
-                scholarship_id=sch.scholarship_id,
-                academic_year=app_cleaned["academic_year"],
-            ).first()
-            if sch
+            applications_by_key.get(application_key)
+            if application_key is not None
             else None
         )
         if existing_app:
             for field, val in app_cleaned.items():
                 setattr(existing_app, field, val)
             updated_count += 1
-            imported_application_ids.append(existing_app.application_id)
+            imported_applications.append(existing_app)
         else:
-            application = Application(student_id=student.student_id, **app_cleaned)
+            application = Application(student=student, **app_cleaned)
             db.session.add(application)
-            db.session.flush()
-            imported_application_ids.append(application.application_id)
+            if application_key is not None:
+                applications_by_key[application_key] = application
+            imported_applications.append(application)
             created_count += 1
 
-    if row_errors:
-        db.session.rollback()
-        return jsonify({"error": row_errors[0], "errors": row_errors}), 400
-
+    db.session.flush()
+    imported_application_ids = [
+        application.application_id for application in imported_applications
+    ]
     db.session.commit()
     session["latest_import_application_ids"] = imported_application_ids
     session["latest_uploaded_academic_year"] = default_year
