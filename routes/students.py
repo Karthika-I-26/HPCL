@@ -4,6 +4,7 @@ from flask_login import current_user, login_required
 from sqlalchemy import or_
 
 from models import Application, Scholarship, Student, db
+from models.change_history import record_change_history
 from models.verification_history import add_student_correction_history
 from routes.helpers import (
     delete_upload_file,
@@ -11,6 +12,7 @@ from routes.helpers import (
     save_uploaded_file,
     validate_student_data,
 )
+from routes.verification import _student_academic_year, student_verification_flags
 
 students_bp = Blueprint("students", __name__)
 
@@ -145,6 +147,12 @@ def api_create_student():
 def api_update_student(student_id: int):
     student = db.get_or_404(Student, student_id)
     payload = request.form.to_dict() if request.form else (request.get_json(silent=True) or {})
+    verification_context = str(
+        request.args.get("verification_context")
+        or payload.get("verification_context")
+        or ""
+    ).strip()
+    requested_year = (request.args.get("academic_year") or "").strip() or None
     patch_fields = set(payload)
     if request.method == "PATCH":
         payload = {
@@ -194,6 +202,10 @@ def api_update_student(student_id: int):
                 409,
             )
 
+    resolved_year = _student_academic_year(student, requested_year)
+    verification_flags = student_verification_flags(student, resolved_year)
+    student_label = f"{student.student_name} (Student #{student.student_id})"
+
     if "photo" in request.files and request.files["photo"].filename:
         new_photo, photo_err = save_uploaded_file(
             request.files["photo"],
@@ -203,9 +215,21 @@ def api_update_student(student_id: int):
         )
         if photo_err:
             return jsonify({"error": photo_err}), 400
-        if student.photo_path:
-            delete_upload_file(student.photo_path)
+        old_photo = student.photo_path
+        if old_photo:
+            delete_upload_file(old_photo)
         student.photo_path = new_photo
+        record_change_history(
+            section="edited_records",
+            action="edited",
+            academic_year=resolved_year,
+            student_id=student.student_id,
+            record_label=student_label,
+            field_or_target="Student Photo",
+            previous_value="Existing photo" if old_photo else "None",
+            new_value="Updated photo",
+            performed_by=current_user.username,
+        )
 
     fields_to_update = (
         cleaned.items()
@@ -221,6 +245,46 @@ def api_update_student(student_id: int):
             value,
             current_user.username,
         )
+        if previous_value != value:
+            field_label = field.replace("_", " ").title()
+            record_change_history(
+                section="edited_records",
+                action="edited",
+                academic_year=resolved_year,
+                student_id=student.student_id,
+                record_label=student_label,
+                field_or_target=field_label,
+                previous_value=previous_value,
+                new_value=value,
+                performed_by=current_user.username,
+                field_name=field,
+            )
+            if verification_flags["needs_review"] or verification_context == "needs_review":
+                record_change_history(
+                    section="needs_review",
+                    action="corrected",
+                    academic_year=resolved_year,
+                    student_id=student.student_id,
+                    record_label=student_label,
+                    field_or_target=field_label,
+                    previous_value=previous_value,
+                    new_value=value,
+                    performed_by=current_user.username,
+                    field_name=field,
+                )
+            if verification_flags["duplicate"] or verification_context == "duplicates":
+                record_change_history(
+                    section="duplicates",
+                    action="corrected",
+                    academic_year=resolved_year,
+                    student_id=student.student_id,
+                    record_label=student_label,
+                    field_or_target=field_label,
+                    previous_value=previous_value,
+                    new_value=value,
+                    performed_by=current_user.username,
+                    field_name=field,
+                )
         setattr(student, field, value)
 
     db.session.commit()

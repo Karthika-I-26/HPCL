@@ -37,7 +37,9 @@ from routes.helpers import (
     validate_application_data,
     validate_student_data,
 )
+from models.change_history import record_change_history, resolve_admin_username
 from models.verification_history import add_student_correction_history
+from routes.verification import student_verification_flags
 
 applications_bp = Blueprint("applications", __name__)
 
@@ -51,13 +53,40 @@ NAMED_DOC_FIELDS = [
 ]
 
 
-def _archive_application(application: Application) -> None:
+def _application_record_label(application: Application) -> str:
+    student_name = (
+        application.student.student_name
+        if application.student and application.student.student_name
+        else "Unknown Student"
+    )
+    return f"{application.formatted_application_id} — {student_name}"
+
+
+def _archive_application(
+    application: Application, performed_by: str | None = None
+) -> None:
+    admin_username = resolve_admin_username(performed_by)
+    record_label = _application_record_label(application)
     db.session.add(
         DeletedApplication(
             original_application_id=application.application_id,
             academic_year=application.academic_year,
             snapshot=application.to_dict(),
+            deleted_by=admin_username,
         )
+    )
+    record_change_history(
+        section="deleted_records",
+        action="deleted",
+        academic_year=application.academic_year,
+        student_id=application.student_id,
+        application_id=application.application_id,
+        record_label=record_label,
+        field_or_target="Application Deleted",
+        previous_value=application.application_status,
+        new_value="Deleted",
+        details=f"Moved {application.formatted_application_id} to History.",
+        performed_by=admin_username,
     )
     db.session.delete(application)
 
@@ -299,6 +328,7 @@ def api_decide_application_approval(application_id: int):
     if len(approval_remarks) > 2000 or len(rejection_reason) > 2000:
         return jsonify({"error": "Approval remarks and rejection reason must be under 2000 characters."}), 400
 
+    old_status = application.application_status
     application.application_status = status_by_action[action]
     application.approval_remarks = approval_remarks or None
     application.rejection_reason = rejection_reason or None
@@ -309,6 +339,19 @@ def api_decide_application_approval(application_id: int):
     application.reviewed_by_admin_id = current_user.admin_id
     application.reviewed_by_admin_username = current_user.username
     application.reviewed_at = datetime.now(timezone.utc)
+    record_change_history(
+        section="edited_records",
+        action=action,
+        academic_year=application.academic_year,
+        student_id=application.student_id,
+        application_id=application.application_id,
+        record_label=_application_record_label(application),
+        field_or_target="Application Review Decision",
+        previous_value=old_status,
+        new_value=application.application_status,
+        details=approval_remarks or rejection_reason or None,
+        performed_by=current_user.username,
+    )
     db.session.commit()
 
     return jsonify(
@@ -694,7 +737,7 @@ def api_delete_latest_import():
             "message": (
                 f"Moved {deleted_count} imported application record"
                 f"{'' if deleted_count == 1 else 's'}"
-                " to Deleted Records."
+                " to History."
             ),
             "deleted_count": deleted_count,
             "stats": get_dashboard_statistics(),
@@ -993,6 +1036,9 @@ def api_update_application(application_id: int):
                     409,
                 )
 
+        verification_flags = student_verification_flags(student, application.academic_year)
+        student_label = f"{student.student_name} (Student #{student.student_id})"
+
         if "photo" in request.files and request.files["photo"].filename:
             new_photo, photo_err = save_uploaded_file(
                 request.files["photo"],
@@ -1002,18 +1048,73 @@ def api_update_application(application_id: int):
             )
             if photo_err:
                 return jsonify({"error": photo_err}), 400
-            if student.photo_path:
-                delete_upload_file(student.photo_path)
+            old_photo = student.photo_path
+            if old_photo:
+                delete_upload_file(old_photo)
             student.photo_path = new_photo
+            record_change_history(
+                section="edited_records",
+                action="edited",
+                academic_year=application.academic_year,
+                student_id=student.student_id,
+                application_id=application.application_id,
+                record_label=_application_record_label(application),
+                field_or_target="Student Photo",
+                previous_value="Existing photo" if old_photo else "None",
+                new_value="Updated photo",
+                performed_by=current_user.username,
+            )
 
         for field, value in student_cleaned.items():
+            previous_value = getattr(student, field)
             add_student_correction_history(
                 student.student_id,
                 field,
-                getattr(student, field),
+                previous_value,
                 value,
                 current_user.username,
             )
+            if previous_value != value:
+                field_label = field.replace("_", " ").title()
+                record_change_history(
+                    section="edited_records",
+                    action="edited",
+                    academic_year=application.academic_year,
+                    student_id=student.student_id,
+                    application_id=application.application_id,
+                    record_label=_application_record_label(application),
+                    field_or_target=field_label,
+                    previous_value=previous_value,
+                    new_value=value,
+                    performed_by=current_user.username,
+                    field_name=field,
+                )
+                if verification_flags["needs_review"]:
+                    record_change_history(
+                        section="needs_review",
+                        action="corrected",
+                        academic_year=application.academic_year,
+                        student_id=student.student_id,
+                        record_label=student_label,
+                        field_or_target=field_label,
+                        previous_value=previous_value,
+                        new_value=value,
+                        performed_by=current_user.username,
+                        field_name=field,
+                    )
+                if verification_flags["duplicate"]:
+                    record_change_history(
+                        section="duplicates",
+                        action="corrected",
+                        academic_year=application.academic_year,
+                        student_id=student.student_id,
+                        record_label=student_label,
+                        field_or_target=field_label,
+                        previous_value=previous_value,
+                        new_value=value,
+                        performed_by=current_user.username,
+                        field_name=field,
+                    )
             setattr(student, field, value)
 
     if "scholarship_id" not in payload:
@@ -1071,7 +1172,57 @@ def api_update_application(application_id: int):
                 409,
             )
 
+    app_label = _application_record_label(application)
+    old_scholarship_name = (
+        application.scholarship.scholarship_name
+        if application.scholarship
+        else "Unassigned"
+    )
+    new_scholarship_name = (
+        scholarship.scholarship_name if scholarship else "Unassigned"
+    )
+    app_field_labels = {
+        "sr_no": "Sr. No.",
+        "scholarship_id": "Scholarship Scheme",
+        "academic_year": "Academic Year",
+        "application_date": "Application Date",
+        "scholarship_amount": "Scholarship Amount",
+        "cgpa": "CGPA",
+        "percentage_grade": "Percentage / Grade",
+        "application_status": "Application Status",
+        "admin_remarks": "Admin Remarks",
+    }
     for field, value in app_cleaned.items():
+        old_value = getattr(application, field)
+        if field == "scholarship_id":
+            if old_value != value:
+                record_change_history(
+                    section="edited_records",
+                    action="edited",
+                    academic_year=app_cleaned["academic_year"],
+                    student_id=student.student_id,
+                    application_id=application.application_id,
+                    record_label=app_label,
+                    field_or_target="Scholarship Scheme",
+                    previous_value=old_scholarship_name,
+                    new_value=new_scholarship_name,
+                    performed_by=current_user.username,
+                )
+        elif old_value != value:
+            record_change_history(
+                section="edited_records",
+                action="edited",
+                academic_year=app_cleaned["academic_year"],
+                student_id=student.student_id,
+                application_id=application.application_id,
+                record_label=app_label,
+                field_or_target=app_field_labels.get(
+                    field, field.replace("_", " ").title()
+                ),
+                previous_value=old_value,
+                new_value=value,
+                performed_by=current_user.username,
+            )
         setattr(application, field, value)
 
     saved_docs, doc_err = _save_application_documents(application)
@@ -1080,6 +1231,20 @@ def api_update_application(application_id: int):
         for d in saved_docs:
             delete_upload_file(d.document_path)
         return jsonify({"error": doc_err}), 400
+
+    for doc in saved_docs:
+        record_change_history(
+            section="edited_records",
+            action="document_uploaded",
+            academic_year=application.academic_year,
+            student_id=student.student_id,
+            application_id=application.application_id,
+            record_label=app_label,
+            field_or_target=f"Document: {doc.document_name}",
+            previous_value="None",
+            new_value="Uploaded",
+            performed_by=current_user.username,
+        )
 
     db.session.commit()
     return jsonify(
@@ -1120,9 +1285,40 @@ def api_update_application_status(application_id: int):
     if status in ("Pending", "Rejected") and len(remarks) > 2000:
         return jsonify({"error": "Remarks must be under 2000 characters."}), 400
 
+    old_status = application.application_status
+    old_remarks = application.admin_remarks or ""
     application.application_status = status
     if "admin_remarks" in payload:
         application.admin_remarks = remarks or None
+
+    app_label = _application_record_label(application)
+    if old_status != status:
+        record_change_history(
+            section="edited_records",
+            action="status_updated",
+            academic_year=application.academic_year,
+            student_id=application.student_id,
+            application_id=application.application_id,
+            record_label=app_label,
+            field_or_target="Application Status",
+            previous_value=old_status,
+            new_value=status,
+            details=remarks or None,
+            performed_by=current_user.username,
+        )
+    elif "admin_remarks" in payload and old_remarks != (application.admin_remarks or ""):
+        record_change_history(
+            section="edited_records",
+            action="edited",
+            academic_year=application.academic_year,
+            student_id=application.student_id,
+            application_id=application.application_id,
+            record_label=app_label,
+            field_or_target="Admin Remarks",
+            previous_value=old_remarks or None,
+            new_value=application.admin_remarks,
+            performed_by=current_user.username,
+        )
 
     db.session.commit()
     return jsonify(
@@ -1171,7 +1367,7 @@ def api_bulk_applications():
     db.session.commit()
     return jsonify(
         {
-            "message": f"Moved {deleted_count} application record{'s' if deleted_count != 1 else ''} to Deleted Records.",
+            "message": f"Moved {deleted_count} application record{'s' if deleted_count != 1 else ''} to History.",
             "deleted_count": deleted_count,
             "stats": get_dashboard_statistics(),
         }
@@ -1188,7 +1384,7 @@ def api_delete_application(application_id: int):
     db.session.commit()
     return jsonify(
         {
-            "message": f"Application {formatted_id} moved to Deleted Records.",
+            "message": f"Application {formatted_id} moved to History.",
             "stats": get_dashboard_statistics(),
         }
     )
@@ -1277,6 +1473,26 @@ def api_restore_deleted_application(deleted_record_id: int):
                 )
             )
         db.session.delete(deleted_record)
+        student_obj = db.session.get(Student, student_id)
+        restored_student_name = (
+            student_obj.student_name if student_obj else "Unknown Student"
+        )
+        record_change_history(
+            section="deleted_records",
+            action="restored",
+            academic_year=application.academic_year,
+            student_id=student_id,
+            application_id=application.application_id,
+            record_label=f"{application.formatted_application_id} — {restored_student_name}",
+            field_or_target="Application Restored",
+            previous_value="Deleted",
+            new_value=application.application_status,
+            details=(
+                f"Restored from deleted archive #{deleted_record_id} "
+                f"(originally APP-{deleted_record.original_application_id:04d})."
+            ),
+            performed_by=current_user.username,
+        )
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
@@ -1324,6 +1540,18 @@ def api_upload_document(application_id: int):
         document_path=rel_path,
     )
     db.session.add(doc)
+    record_change_history(
+        section="edited_records",
+        action="document_uploaded",
+        academic_year=application.academic_year,
+        student_id=application.student_id,
+        application_id=application.application_id,
+        record_label=_application_record_label(application),
+        field_or_target=f"Document: {doc.document_name}",
+        previous_value="None",
+        new_value="Uploaded",
+        performed_by=current_user.username,
+    )
     db.session.commit()
     return (
         jsonify(
@@ -1364,6 +1592,23 @@ def download_document(document_id: int):
 @login_required
 def api_delete_document(document_id: int):
     doc = db.get_or_404(Document, document_id)
+    application = doc.application
+    record_change_history(
+        section="edited_records",
+        action="document_deleted",
+        academic_year=application.academic_year if application else None,
+        student_id=application.student_id if application else None,
+        application_id=doc.application_id,
+        record_label=(
+            _application_record_label(application)
+            if application
+            else f"APP-{doc.application_id:04d}"
+        ),
+        field_or_target=f"Document: {doc.document_name}",
+        previous_value="Attached",
+        new_value="Removed",
+        performed_by=current_user.username,
+    )
     delete_upload_file(doc.document_path)
     db.session.delete(doc)
     db.session.commit()

@@ -76,7 +76,7 @@
     url.searchParams.set("academic_year", academicYear);
     window.history.replaceState({}, "", url);
 
-    ["navDashboard", "navReports", "navVerification", "navDeletedRecords"].forEach((id) => {
+    ["navDashboard", "navReports", "navVerification", "navHistory"].forEach((id) => {
       const link = document.getElementById(id);
       if (!link) return;
       const targetUrl = new URL(link.href);
@@ -524,7 +524,7 @@
     const confirmButton = document.getElementById("btnConfirmDelete");
     confirmButton.className = "btn btn-danger btn-sm px-3";
     document.getElementById("deleteConfirmText").textContent =
-      `Move ${count} selected application record${count === 1 ? "" : "s"} to Deleted Records?`;
+      `Move ${count} selected application record${count === 1 ? "" : "s"} to History?`;
     confirmButton.textContent = "Delete Selected";
     modals.deleteConfirm.show();
   }
@@ -809,7 +809,7 @@
     state.bulkDeleteSelected = false;
     state.deleteImportedRecords = true;
     document.getElementById("deleteConfirmText").textContent =
-      `Move all ${count} application record${count === 1 ? "" : "s"} from the most recently uploaded CSV/Excel file to Deleted Records?`;
+      `Move all ${count} application record${count === 1 ? "" : "s"} from the most recently uploaded CSV/Excel file to History?`;
     document.getElementById("btnConfirmDelete").textContent = "Delete Imported Records";
     modals.deleteConfirm.show();
   });
@@ -893,7 +893,7 @@
       state.deleteImportedRecords = false;
       const label = deleteBtn.getAttribute("data-label");
       document.getElementById("deleteConfirmText").textContent =
-        `Move the application record for ${label} to Deleted Records?`;
+        `Move the application record for ${label} to History?`;
       document.getElementById("btnConfirmDelete").textContent = "Delete Record";
       modals.deleteConfirm.show();
       return;

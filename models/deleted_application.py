@@ -12,6 +12,7 @@ class DeletedApplication(db.Model):
     original_application_id = db.Column(db.Integer, nullable=False, index=True)
     academic_year = db.Column(db.String(20), nullable=False, index=True)
     snapshot = db.Column(db.JSON, nullable=False)
+    deleted_by = db.Column(db.String(80), nullable=True)
     deleted_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
@@ -29,5 +30,6 @@ class DeletedApplication(db.Model):
             "college_name": student.get("college_name") or "",
             "scholarship_name": scholarship.get("scholarship_name") or "",
             "application_status": self.snapshot.get("application_status") or "",
+            "deleted_by": self.deleted_by or "—",
             "deleted_at": self.deleted_at.isoformat() if self.deleted_at else None,
         }

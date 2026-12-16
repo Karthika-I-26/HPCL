@@ -367,7 +367,9 @@
     const saveButton = document.getElementById("saveStudentCorrection");
     saveButton.disabled = true;
     try {
-      const result = await apiFetch(`/api/students/${studentId}`, {
+      const params = new URLSearchParams({ verification_context: selectedFilter });
+      if (academicYear !== null) params.set("academic_year", academicYear);
+      const result = await apiFetch(`/api/students/${studentId}?${params}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(updates),

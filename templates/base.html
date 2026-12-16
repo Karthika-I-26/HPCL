@@ -52,8 +52,8 @@
             </a>
           </li>
           <li class="nav-item">
-            <a id="navDeletedRecords" class="nav-link {% if request.endpoint == 'dashboard.deleted_records' %}active{% endif %}" href="{{ url_for('dashboard.deleted_records', academic_year=nav_academic_year) }}">
-              <i class="bi bi-trash3 me-1"></i> Deleted Records
+            <a id="navHistory" class="nav-link {% if request.endpoint in ('dashboard.history', 'dashboard.deleted_records') %}active{% endif %}" href="{{ url_for('dashboard.history', academic_year=nav_academic_year) }}">
+              <i class="bi bi-clock-history me-1"></i> History
             </a>
           </li>
           <li class="nav-item">

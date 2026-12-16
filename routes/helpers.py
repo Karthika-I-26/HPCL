@@ -610,6 +610,16 @@ def ensure_schema_columns() -> None:
                 )
             db.session.commit()
 
+    if "deleted_applications" in tables:
+        deleted_cols = {
+            col["name"] for col in inspector.get_columns("deleted_applications")
+        }
+        if "deleted_by" not in deleted_cols:
+            db.session.execute(
+                text("ALTER TABLE deleted_applications ADD COLUMN deleted_by VARCHAR(80) NULL")
+            )
+            db.session.commit()
+
 
 def seed_initial_data(app) -> None:
     """Seed default admin, scholarships, and realistic sample applications if DB is empty."""

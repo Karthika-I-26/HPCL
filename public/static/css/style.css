@@ -132,6 +132,11 @@ body {
   outline-offset: 2px;
 }
 
+.history-section-card.is-active {
+  box-shadow: 0 0 0 3px rgba(13, 71, 161, 0.24), 0 4px 12px rgba(15, 23, 42, 0.08);
+  background-color: #f8fbff;
+}
+
 .stat-card-total {
   border-top: 4px solid var(--ssms-blue);
 }

@@ -7,6 +7,7 @@ from flask_login import current_user, login_required
 from sqlalchemy import case, func
 
 from models import Application, Student, VerificationHistory, db
+from models.change_history import record_change_history
 from routes.helpers import get_current_academic_year
 
 verification_bp = Blueprint("verification", __name__)
@@ -222,6 +223,28 @@ def _requested_academic_year():
     if "academic_year" in request.args:
         return request.args.get("academic_year", "").strip() or None
     return get_current_academic_year()
+
+
+def _student_academic_year(student: Student, academic_year: str | None = None) -> str | None:
+    if academic_year:
+        return academic_year
+    apps = list(student.applications or [])
+    if not apps:
+        return None
+    latest = max(apps, key=lambda application: application.application_id)
+    return latest.academic_year
+
+
+def student_verification_flags(student: Student, academic_year: str | None = None) -> dict[str, bool]:
+    """Return whether a student is currently flagged as needs_review or duplicate."""
+    awaiting = student.student_id in _students_awaiting_revalidation()
+    has_issues = bool(_student_issues(student))
+    all_students = Student.query.order_by(Student.student_id.asc()).all()
+    is_duplicate = student.student_id in _duplicate_student_ids(all_students, academic_year)
+    return {
+        "needs_review": has_issues or awaiting,
+        "duplicate": is_duplicate,
+    }
 
 
 def _verification_results(academic_year=None):
@@ -476,12 +499,35 @@ def api_merge_duplicate_students():
         keeper_application = max(
             selected_applications, key=lambda application: application.application_id
         )
+        removed_ids = []
         for application in selected_applications:
             if application.application_id == keeper_application.application_id:
                 continue
+            removed_ids.append(application.formatted_application_id)
             for document in list(application.documents):
                 document.application = keeper_application
             db.session.delete(application)
+        student_name = (
+            keeper_application.student.student_name
+            if keeper_application.student
+            else f"Student #{keeper_application.student_id}"
+        )
+        record_change_history(
+            section="duplicates",
+            action="merged_duplicates",
+            academic_year=keeper_application.academic_year or academic_year,
+            student_id=keeper_application.student_id,
+            application_id=keeper_application.application_id,
+            record_label=f"{keeper_application.formatted_application_id} — {student_name}",
+            field_or_target="Merged Duplicate Applications",
+            previous_value=", ".join(removed_ids),
+            new_value=f"Kept {keeper_application.formatted_application_id}",
+            details=(
+                f"Merged {len(selected_applications)} duplicate application rows into "
+                f"{keeper_application.formatted_application_id}."
+            ),
+            performed_by=current_user.username,
+        )
         db.session.commit()
         return jsonify(
             {
@@ -609,6 +655,35 @@ def api_merge_duplicate_students():
                 db.session.delete(application)
                 merged_duplicate_row_count += 1
 
+    older_labels = [
+        f"{student.student_name} (Student #{student.student_id})"
+        for student in older_students
+    ]
+    latest_keeper_app = max(
+        keeper.applications,
+        key=lambda application: application.application_id,
+        default=None,
+    )
+    resolved_year = academic_year or (
+        latest_keeper_app.academic_year if latest_keeper_app else None
+    )
+    record_change_history(
+        section="duplicates",
+        action="merged_duplicates",
+        academic_year=resolved_year,
+        student_id=keeper.student_id,
+        application_id=latest_keeper_app.application_id if latest_keeper_app else None,
+        record_label=f"{keeper.student_name} (Student #{keeper.student_id})",
+        field_or_target="Merged Duplicate Students",
+        previous_value=", ".join(older_labels),
+        new_value=f"Kept Student #{keeper.student_id}",
+        details=(
+            f"Merged {len(selected_student_ids)} duplicate student records; "
+            f"merged {duplicate_application_count + merged_duplicate_row_count} duplicate application(s)."
+        ),
+        performed_by=current_user.username,
+    )
+
     db.session.commit()
     return jsonify(
         {
@@ -704,15 +779,29 @@ def api_editable_student(student_id):
 @verification_bp.route("/api/verification-audit/students/<int:student_id>/verify", methods=["POST"])
 @login_required
 def api_verify_student(student_id):
-    db.get_or_404(Student, student_id)
-    _, _, issue_map, _, _, _ = _verification_results(_requested_academic_year())
+    student = db.get_or_404(Student, student_id)
+    requested_year = _requested_academic_year()
+    _, _, issue_map, _, _, _ = _verification_results(requested_year)
     if student_id not in issue_map:
         return jsonify({"error": "Student is not in the selected academic year."}), 404
     current_issues = [ISSUES[code] for code in issue_map[student_id]]
+    issue_summary = "; ".join(current_issues) if current_issues else "Manual review"
     _record_history(
         student_id,
-        "; ".join(current_issues) if current_issues else "Manual review",
+        issue_summary,
         "reviewed",
+    )
+    record_change_history(
+        section="needs_review",
+        action="reviewed",
+        academic_year=_student_academic_year(student, requested_year),
+        student_id=student_id,
+        record_label=f"{student.student_name} (Student #{student_id})",
+        field_or_target="Manual Review",
+        previous_value=issue_summary,
+        new_value="Reviewed",
+        details="Administrator recorded manual review.",
+        performed_by=current_user.username,
     )
     db.session.commit()
     return jsonify(
@@ -728,8 +817,9 @@ def api_verify_student(student_id):
 )
 @login_required
 def api_revalidate_student(student_id):
-    db.get_or_404(Student, student_id)
-    _, _, issue_map, _, _, _ = _verification_results(_requested_academic_year())
+    student = db.get_or_404(Student, student_id)
+    requested_year = _requested_academic_year()
+    _, _, issue_map, _, _, _ = _verification_results(requested_year)
     if student_id not in issue_map:
         return jsonify({"error": "Student is not in the selected academic year."}), 404
     current_issues = [ISSUES[code] for code in issue_map[student_id]]
@@ -749,6 +839,18 @@ def api_revalidate_student(student_id):
         student_id,
         "No issues detected",
         "revalidated",
+    )
+    record_change_history(
+        section="needs_review",
+        action="revalidated",
+        academic_year=_student_academic_year(student, requested_year),
+        student_id=student_id,
+        record_label=f"{student.student_name} (Student #{student_id})",
+        field_or_target="Record Revalidated",
+        previous_value="Awaiting Revalidation",
+        new_value="Valid",
+        details="All validation issues resolved and record revalidated.",
+        performed_by=current_user.username,
     )
     db.session.commit()
     return jsonify({"message": "Student record revalidated.", "issues": current_issues})

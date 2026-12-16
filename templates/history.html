@@ -1,0 +1,243 @@
+{% extends "base.html" %}
+
+{% block title %}History - HPCL{% endblock %}
+
+{% block content %}
+<header class="ssms-page-header d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3">
+  <div>
+    <h1 class="ssms-page-title">
+      <i class="bi bi-clock-history me-2 text-primary"></i>History
+    </h1>
+    <p class="text-muted small mb-0">
+      Section-wise audit log of deleted records, edited records, duplicate changes, and needs review updates along with the administrator who made each change.
+    </p>
+  </div>
+  <div class="d-flex flex-wrap align-items-center gap-2">
+    <div class="d-flex align-items-center gap-2">
+      <label class="small fw-semibold text-secondary mb-0" for="historyAcademicYear">Academic year</label>
+      <select class="form-select form-select-sm" id="historyAcademicYear" style="width: 140px;">
+        <option value="">All Years</option>
+        {% for year in academic_years %}
+          <option value="{{ year }}" {% if year == selected_academic_year %}selected{% endif %}>{{ year }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="d-flex align-items-center gap-2">
+      <label class="small fw-semibold text-secondary mb-0" for="historyAdminFilter">Administrator</label>
+      <select class="form-select form-select-sm" id="historyAdminFilter" style="width: 170px;">
+        <option value="">All Administrators</option>
+        {% for admin_name in administrators %}
+          <option value="{{ admin_name }}">{{ admin_name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <a class="btn btn-ssms-blue btn-sm px-3 py-2" href="{{ url_for('dashboard.index', academic_year=selected_academic_year) }}">
+      <i class="bi bi-arrow-left me-1"></i> Back to Dashboard
+    </a>
+  </div>
+</header>
+
+<div class="row g-2 mb-3">
+  <div class="col-6 col-lg-3">
+    <button type="button" class="stat-card stat-card-rejected d-flex align-items-center justify-content-between py-2 px-3 w-100 text-start history-section-card" data-history-section="deleted_records" aria-expanded="false" aria-controls="section-deleted-records">
+      <div>
+        <div class="stat-label">Deleted Records</div>
+        <div class="stat-value fs-4" id="countDeletedRecords">0</div>
+      </div>
+      <span class="stat-icon text-danger bg-danger-subtle"><i class="bi bi-trash3-fill"></i></span>
+    </button>
+  </div>
+  <div class="col-6 col-lg-3">
+    <button type="button" class="stat-card stat-card-total d-flex align-items-center justify-content-between py-2 px-3 w-100 text-start history-section-card" data-history-section="edited_records" aria-expanded="false" aria-controls="section-edited-records">
+      <div>
+        <div class="stat-label">Edited Records</div>
+        <div class="stat-value fs-4" id="countEditedRecords">0</div>
+      </div>
+      <span class="stat-icon text-primary bg-primary-subtle"><i class="bi bi-pencil-square"></i></span>
+    </button>
+  </div>
+  <div class="col-6 col-lg-3">
+    <button type="button" class="stat-card stat-card-correction d-flex align-items-center justify-content-between py-2 px-3 w-100 text-start history-section-card" data-history-section="duplicates" aria-expanded="false" aria-controls="section-duplicates">
+      <div>
+        <div class="stat-label">Duplicates</div>
+        <div class="stat-value fs-4" id="countDuplicates">0</div>
+      </div>
+      <span class="stat-icon"><i class="bi bi-intersect"></i></span>
+    </button>
+  </div>
+  <div class="col-6 col-lg-3">
+    <button type="button" class="stat-card stat-card-pending d-flex align-items-center justify-content-between py-2 px-3 w-100 text-start history-section-card" data-history-section="needs_review" aria-expanded="false" aria-controls="section-needs-review">
+      <div>
+        <div class="stat-label">Needs Review</div>
+        <div class="stat-value fs-4" id="countNeedsReview">0</div>
+      </div>
+      <span class="stat-icon text-warning bg-warning-subtle"><i class="bi bi-shield-exclamation"></i></span>
+    </button>
+  </div>
+</div>
+
+<!-- Default Section: Last 1 Month History (All Categories) -->
+<section class="ssms-panel mb-4" id="section-recent-month">
+  <div class="ssms-panel-header">
+    <span><i class="bi bi-calendar-range me-2"></i>Recent History (Last 1 Month)</span>
+    <span class="badge bg-light text-dark" id="badgeRecentMonthSection">0 changes in last 1 month</span>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-bordered ssms-table align-middle mb-0">
+      <thead>
+        <tr>
+          <th>Date / Time</th>
+          <th>Section</th>
+          <th>Academic Year</th>
+          <th>Record</th>
+          <th>Action</th>
+          <th>Field / Change</th>
+          <th>Previous Value</th>
+          <th>Updated Value</th>
+          <th>Administrator</th>
+        </tr>
+      </thead>
+      <tbody id="recentMonthTableBody">
+        <tr><td colspan="9" class="text-center py-4 text-muted">Loading last 1 month history...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- Section 1: Deleted Records -->
+<section class="ssms-panel mb-4 d-none" id="section-deleted-records">
+  <div class="ssms-panel-header">
+    <span><i class="bi bi-trash3-fill me-2"></i>1. Deleted Records</span>
+    <span class="badge bg-light text-dark" id="badgeDeletedSection">0 archived</span>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-bordered ssms-table align-middle mb-0">
+      <thead>
+        <tr>
+          <th>Application</th>
+          <th>Academic Year</th>
+          <th>Student</th>
+          <th>College</th>
+          <th>Scholarship</th>
+          <th>Status</th>
+          <th>Deleted By (Admin)</th>
+          <th>Deleted At</th>
+          <th class="text-center">Action</th>
+        </tr>
+      </thead>
+      <tbody id="deletedApplicationsTableBody">
+        <tr><td colspan="9" class="text-center py-4 text-muted">Loading deleted records...</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="border-top bg-light px-3 py-2 d-flex align-items-center justify-content-between">
+    <span class="small fw-semibold text-secondary"><i class="bi bi-arrow-left-right me-1"></i>Deletion &amp; Restore Activity Log</span>
+    <span class="badge bg-secondary-subtle text-secondary" id="badgeDeletedActivity">0 events</span>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-bordered ssms-table align-middle mb-0">
+      <thead>
+        <tr>
+          <th>Date / Time</th>
+          <th>Academic Year</th>
+          <th>Record</th>
+          <th>Action</th>
+          <th>Previous</th>
+          <th>Updated</th>
+          <th>Details</th>
+          <th>Administrator</th>
+        </tr>
+      </thead>
+      <tbody id="deletedActivityTableBody">
+        <tr><td colspan="8" class="text-center py-3 text-muted">Loading deletion activity...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- Section 2: Edited Records -->
+<section class="ssms-panel mb-4 d-none" id="section-edited-records">
+  <div class="ssms-panel-header">
+    <span><i class="bi bi-pencil-square me-2"></i>2. Edited Records</span>
+    <span class="badge bg-light text-dark" id="badgeEditedSection">0 changes</span>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-bordered ssms-table align-middle mb-0">
+      <thead>
+        <tr>
+          <th>Date / Time</th>
+          <th>Academic Year</th>
+          <th>Record</th>
+          <th>Action</th>
+          <th>Field / Change</th>
+          <th>Previous Value</th>
+          <th>Updated Value</th>
+          <th>Administrator</th>
+        </tr>
+      </thead>
+      <tbody id="editedRecordsTableBody">
+        <tr><td colspan="8" class="text-center py-4 text-muted">Loading edited records history...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- Section 3: Changes Made to Duplicates -->
+<section class="ssms-panel mb-4 d-none" id="section-duplicates">
+  <div class="ssms-panel-header">
+    <span><i class="bi bi-intersect me-2"></i>3. Changes Made to Duplicates</span>
+    <span class="badge bg-light text-dark" id="badgeDuplicatesSection">0 changes</span>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-bordered ssms-table align-middle mb-0">
+      <thead>
+        <tr>
+          <th>Date / Time</th>
+          <th>Academic Year</th>
+          <th>Record</th>
+          <th>Action</th>
+          <th>Change / Merge</th>
+          <th>Previous</th>
+          <th>Updated</th>
+          <th>Details</th>
+          <th>Administrator</th>
+        </tr>
+      </thead>
+      <tbody id="duplicatesHistoryTableBody">
+        <tr><td colspan="9" class="text-center py-4 text-muted">Loading duplicate changes...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- Section 4: Changes Made to Needs Review -->
+<section class="ssms-panel mb-4 d-none" id="section-needs-review">
+  <div class="ssms-panel-header">
+    <span><i class="bi bi-shield-exclamation me-2"></i>4. Changes Made to Needs Review</span>
+    <span class="badge bg-light text-dark" id="badgeNeedsReviewSection">0 changes</span>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-bordered ssms-table align-middle mb-0">
+      <thead>
+        <tr>
+          <th>Date / Time</th>
+          <th>Academic Year</th>
+          <th>Record</th>
+          <th>Action</th>
+          <th>Issue / Field</th>
+          <th>Previous Value</th>
+          <th>Updated Value</th>
+          <th>Administrator</th>
+        </tr>
+      </thead>
+      <tbody id="needsReviewHistoryTableBody">
+        <tr><td colspan="8" class="text-center py-4 text-muted">Loading needs review changes...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="{{ url_for('static', filename='js/history.js', v='3') }}"></script>
+{% endblock %}

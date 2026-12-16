@@ -144,7 +144,9 @@ def test_admin_login_and_logout(client):
     ok = login_as_admin(client)
     assert ok.status_code == 200
     assert b"Scholarship Applications Dashboard" in ok.data
-    assert b"Deleted Records" in ok.data
+    assert b"History" in ok.data
+    assert b"Deleted Records" not in ok.data
+    assert b'href="/history' in ok.data
     assert b'id="btnDeleteImportedRecords" disabled' in ok.data
     assert b'id="card-total"' in ok.data
     assert b'id="card-approved"' in ok.data
@@ -1529,7 +1531,7 @@ def test_year_named_csv_upload_filters_dashboard_stats_and_exports(client, app_i
     assert b'value="2025"' in dashboard.data
     assert b">2025</option>" in dashboard.data
     dashboard_2025 = client.get("/dashboard?academic_year=2025")
-    for route in ("dashboard", "reports", "verification", "deleted-records"):
+    for route in ("dashboard", "reports", "verification", "history"):
         assert f'href="/{route}?academic_year=2025"'.encode() in dashboard_2025.data
 
     reports_2025 = client.get("/reports?academic_year=2025")
@@ -2533,6 +2535,252 @@ def test_college_name_search_and_11_char_ifsc_validation(client):
         )
         assert bad_res.status_code == 400
         assert "11 alphanumeric characters" in bad_res.get_json()["error"]
+
+
+def test_section_wise_history_tracks_all_changes_with_admin(client, app_instance):
+    from models import Admin, Application, Scholarship, Student, db
+
+    with app_instance.app_context():
+        reviewer = Admin(username="reviewer_admin")
+        reviewer.set_password("Reviewer@123")
+        db.session.add(reviewer)
+
+        scholarship = Scholarship(
+            scholarship_name="History Test Grant",
+            scholarship_category="Merit-Based",
+        )
+        db.session.add(scholarship)
+        db.session.flush()
+
+        # Student 1: Needs Review (invalid IFSC + missing account)
+        needs_review_student = Student(
+            student_name="Meera Review",
+            college_name="History College",
+            location="Chennai",
+            course="B.Tech",
+            current_year="2nd Year",
+            mobile_number="9876543210",
+            account_no="",
+            ifsc_code="BADIFSC",
+            community_certificate_attached="Yes",
+            income_certificate_attached="Yes",
+        )
+        db.session.add(needs_review_student)
+        db.session.flush()
+        nr_app = Application(
+            sr_no=1,
+            student_id=needs_review_student.student_id,
+            scholarship_id=scholarship.scholarship_id,
+            academic_year="2026",
+            application_date=date(2026, 4, 1),
+            cgpa=8.4,
+            percentage_grade="84",
+            application_status="Pending",
+        )
+        db.session.add(nr_app)
+
+        # Duplicate pair (identical displayed values & sr_no)
+        dup_student_1 = Student(
+            student_name="Duplicate Arun",
+            college_name="Dup College",
+            location="Madurai",
+            course="B.E.",
+            current_year="3rd Year",
+            community="BC",
+            community_certificate_attached="Yes",
+            income="90000",
+            income_certificate_attached="Yes",
+            bank_name="SBI",
+            bank_branch="Madurai",
+            account_no="1234567890",
+            ifsc_code="SBIN0001234",
+            mobile_number="9876501111",
+        )
+        dup_student_2 = Student(
+            student_name="Duplicate Arun",
+            college_name="Dup College",
+            location="Madurai",
+            course="B.E.",
+            current_year="3rd Year",
+            community="BC",
+            community_certificate_attached="Yes",
+            income="90000",
+            income_certificate_attached="Yes",
+            bank_name="SBI",
+            bank_branch="Madurai",
+            account_no="1234567890",
+            ifsc_code="SBIN0001234",
+            mobile_number="9876501111",
+        )
+        db.session.add_all([dup_student_1, dup_student_2])
+        db.session.flush()
+        dup_app_1 = Application(
+            sr_no=55,
+            student_id=dup_student_1.student_id,
+            scholarship_id=scholarship.scholarship_id,
+            academic_year="2026",
+            application_date=date(2026, 4, 2),
+            cgpa=8.0,
+            percentage_grade="80",
+            application_status="Pending",
+        )
+        dup_app_2 = Application(
+            sr_no=55,
+            student_id=dup_student_2.student_id,
+            scholarship_id=scholarship.scholarship_id,
+            academic_year="2026",
+            application_date=date(2026, 4, 2),
+            cgpa=8.0,
+            percentage_grade="80",
+            application_status="Pending",
+        )
+        db.session.add_all([dup_app_1, dup_app_2])
+        db.session.commit()
+
+        nr_student_id = needs_review_student.student_id
+        nr_app_id = nr_app.application_id
+        dup_ids = [dup_app_1.application_id, dup_app_2.application_id]
+
+    # Sign in as default admin ("admin")
+    login_as_admin(client)
+
+    # 1. History page renders 4 summary boxes + default 1-month panel, hiding category panels until clicked
+    history_page = client.get("/history?academic_year=2026")
+    assert history_page.status_code == 200
+    assert b'class="ssms-panel mb-4" id="section-recent-month"' in history_page.data
+    assert b'data-history-section="deleted_records"' in history_page.data
+    assert b'data-history-section="edited_records"' in history_page.data
+    assert b'data-history-section="duplicates"' in history_page.data
+    assert b'data-history-section="needs_review"' in history_page.data
+    assert b'class="ssms-panel mb-4 d-none" id="section-deleted-records"' in history_page.data
+    assert b'class="ssms-panel mb-4 d-none" id="section-edited-records"' in history_page.data
+    assert b'class="ssms-panel mb-4 d-none" id="section-duplicates"' in history_page.data
+    assert b'class="ssms-panel mb-4 d-none" id="section-needs-review"' in history_page.data
+
+    # 2. Edit application status + fields as "admin"
+    edit_res = client.put(
+        f"/api/applications/{nr_app_id}",
+        json={
+            "academic_year": "2026",
+            "application_date": "2026-04-01",
+            "percentage_grade": "88",
+            "application_status": "Approved",
+            "admin_remarks": "Grade verified",
+        },
+    )
+    assert edit_res.status_code == 200
+
+    # 3. Switch to second administrator ("reviewer_admin") for Needs Review, Duplicates, and Delete/Restore
+    client.post("/logout")
+    login_res = client.post(
+        "/login",
+        data={"username": "reviewer_admin", "password": "Reviewer@123"},
+        follow_redirects=True,
+    )
+    assert login_res.status_code == 200
+
+    # Needs Review correction + revalidation
+    fix_res = client.patch(
+        f"/api/students/{nr_student_id}?academic_year=2026&verification_context=needs_review",
+        json={"account_no": "9988776655", "ifsc_code": "SBIN0001234"},
+    )
+    assert fix_res.status_code == 200
+
+    reval_res = client.post(
+        f"/api/verification-audit/students/{nr_student_id}/revalidate?academic_year=2026"
+    )
+    assert reval_res.status_code == 200
+
+    # Duplicate merge
+    merge_res = client.post(
+        "/api/verification-audit/duplicates/merge?academic_year=2026",
+        json={"application_ids": dup_ids},
+    )
+    assert merge_res.status_code == 200
+
+    # Delete and restore application
+    del_res = client.delete(f"/api/applications/{nr_app_id}")
+    assert del_res.status_code == 200
+
+    archived = client.get("/api/history?academic_year=2026").get_json()
+    deleted_items = archived["sections"]["deleted_records"]
+    assert len(deleted_items) == 1
+    assert deleted_items[0]["deleted_by"] == "reviewer_admin"
+
+    restore_res = client.post(
+        f"/api/deleted-applications/{deleted_items[0]['deleted_record_id']}/restore"
+    )
+    assert restore_res.status_code == 200
+
+    # Verify section-wise History payload and admin attribution
+    history_data = client.get("/api/history?academic_year=2026").get_json()
+    sections = history_data["sections"]
+
+    assert len(sections["deleted_records"]) == 0
+    assert [e["action"] for e in sections["deleted_activity"]] == ["restored", "deleted"]
+    assert all(e["performed_by"] == "reviewer_admin" for e in sections["deleted_activity"])
+
+    edited_targets = {(e["field_or_target"], e["performed_by"]) for e in sections["edited_records"]}
+    assert ("Percentage / Grade", "admin") in edited_targets
+    assert ("Application Status", "admin") in edited_targets
+    assert ("Ifsc Code", "reviewer_admin") in edited_targets
+    assert ("Account No", "reviewer_admin") in edited_targets
+    # Sensitive account number must remain redacted
+    acct_entry = next(
+        e for e in sections["edited_records"] if e["field_or_target"] == "Account No"
+    )
+    assert acct_entry["new_value"] == "[REDACTED]"
+
+    assert any(
+        e["action"] == "merged_duplicates" and e["performed_by"] == "reviewer_admin"
+        for e in sections["duplicates"]
+    )
+
+    nr_actions = {(e["action"], e["performed_by"]) for e in sections["needs_review"]}
+    assert ("corrected", "reviewer_admin") in nr_actions
+    assert ("revalidated", "reviewer_admin") in nr_actions
+
+    # Admin filter scopes across all sections
+    admin_only = client.get("/api/history?academic_year=2026&admin=admin").get_json()
+    assert len(admin_only["sections"]["edited_records"]) >= 2
+    assert all(
+        e["performed_by"] == "admin" for e in admin_only["sections"]["edited_records"]
+    )
+    assert admin_only["sections"]["duplicates"] == []
+    assert admin_only["sections"]["needs_review"] == []
+
+    # Older entry (> 30 days) is excluded from recent_one_month default view,
+    # but included when viewing the category section (current month + all)
+    from datetime import datetime, timedelta, timezone
+    from models import ChangeHistory
+
+    with app_instance.app_context():
+        old_entry = ChangeHistory(
+            section="edited_records",
+            action="edited",
+            academic_year="2026",
+            student_id=nr_student_id,
+            application_id=nr_app_id,
+            record_label="Older Edit Record",
+            field_or_target="College Name",
+            previous_value="Old College",
+            new_value="New College",
+            performed_by="admin",
+            created_at=datetime.now(timezone.utc) - timedelta(days=60),
+        )
+        db.session.add(old_entry)
+        db.session.commit()
+
+    refreshed = client.get("/api/history?academic_year=2026").get_json()
+    assert all(
+        item["record_label"] != "Older Edit Record"
+        for item in refreshed["recent_one_month"]
+    )
+    assert any(
+        item["record_label"] == "Older Edit Record"
+        for item in refreshed["sections"]["edited_records"]
+    )
+
 
 
 

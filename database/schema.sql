@@ -100,9 +100,31 @@ CREATE TABLE IF NOT EXISTS deleted_applications (
     original_application_id INT NOT NULL,
     academic_year VARCHAR(20) NOT NULL,
     snapshot JSON NOT NULL,
+    deleted_by VARCHAR(80) NULL,
     deleted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_deleted_application_id (original_application_id),
     INDEX idx_deleted_academic_year (academic_year)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 5b. Section-wise Change History
+CREATE TABLE IF NOT EXISTS change_history (
+    change_id INT AUTO_INCREMENT PRIMARY KEY,
+    section VARCHAR(40) NOT NULL,
+    action VARCHAR(50) NOT NULL,
+    academic_year VARCHAR(20) NULL,
+    student_id INT NULL,
+    application_id INT NULL,
+    record_label VARCHAR(200) NOT NULL,
+    field_or_target VARCHAR(200) NOT NULL,
+    previous_value TEXT NULL,
+    new_value TEXT NULL,
+    details TEXT NULL,
+    performed_by VARCHAR(80) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_history_section (section),
+    INDEX idx_history_academic_year (academic_year),
+    INDEX idx_history_performed_by (performed_by),
+    INDEX idx_history_created_at (created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 6. Documents Table

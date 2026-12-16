@@ -16,3 +16,4 @@ from models.document import Document  # noqa: E402, F401
 from models.export_report import ExportReport  # noqa: E402, F401
 from models.verification_history import VerificationHistory  # noqa: E402, F401
 from models.deleted_application import DeletedApplication  # noqa: E402, F401
+from models.change_history import ChangeHistory  # noqa: E402, F401
