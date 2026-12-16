@@ -7,7 +7,7 @@ from datetime import date
 import pytest
 
 from app import create_app
-from config import TestConfig
+from config import TestConfig, build_database_uri, build_engine_options
 from models import (
     Admin,
     Application,
@@ -58,6 +58,30 @@ def test_vercel_requires_production_environment(monkeypatch):
 
     with pytest.raises(RuntimeError, match="DATABASE_URL"):
         create_app(TestConfig, init_db=False)
+
+
+def test_supabase_transaction_pooler_database_configuration(monkeypatch):
+    monkeypatch.setenv(
+        "DATABASE_URL",
+        "postgresql://app_user:encoded%40password@aws-1-eu-west-1.pooler.supabase.com:6543/postgres",
+    )
+
+    database_uri = build_database_uri(is_vercel=True)
+    engine_options = build_engine_options(database_uri, is_vercel=True)
+    from sqlalchemy.engine import make_url
+
+    parsed_uri = make_url(database_uri)
+
+    assert parsed_uri.drivername == "postgresql+psycopg"
+    assert parsed_uri.password == "encoded@password"
+    assert parsed_uri.query["sslmode"] == "require"
+    assert engine_options["pool_size"] == 1
+    assert engine_options["max_overflow"] == 0
+    assert engine_options["connect_args"] == {"prepare_threshold": None}
+    from sqlalchemy import create_engine
+
+    engine = create_engine(database_uri, **engine_options)
+    engine.dispose()
 
 
 def test_static_assets_serve_from_public_directory(client):

@@ -1,5 +1,6 @@
 import os
 import tempfile
+from sqlalchemy.engine import make_url
 from urllib.parse import quote_plus
 from dotenv import load_dotenv
 
@@ -11,11 +12,26 @@ RUNTIME_DIR = (
 )
 
 
-def build_mysql_uri() -> str:
-    """Build the SQLAlchemy MySQL connection URI from environment variables."""
+def build_database_uri(is_vercel: bool | None = None) -> str:
+    """Build a SQLAlchemy URI from environment variables."""
+    on_vercel = IS_VERCEL if is_vercel is None else is_vercel
     explicit_uri = os.environ.get("DATABASE_URL")
     if explicit_uri:
-        return explicit_uri
+        url = make_url(explicit_uri)
+        if url.drivername in {"postgres", "postgresql"}:
+            query = dict(url.query)
+            if on_vercel and query.get("sslmode") in {
+                None,
+                "disable",
+                "allow",
+                "prefer",
+            }:
+                query["sslmode"] = "require"
+            url = url.set(
+                drivername="postgresql+psycopg",
+                query=query,
+            )
+        return url.render_as_string(hide_password=False)
 
     db_user = os.environ.get("DB_USER", "root")
     db_password = quote_plus(os.environ.get("DB_PASSWORD", ""))
@@ -27,16 +43,40 @@ def build_mysql_uri() -> str:
     return f"mysql+pymysql://{auth}@{db_host}:{db_port}/{db_name}?charset=utf8mb4"
 
 
+def build_engine_options(
+    database_uri: str, is_vercel: bool | None = None
+) -> dict:
+    """Configure SQLAlchemy pooling for local and serverless deployments."""
+    on_vercel = IS_VERCEL if is_vercel is None else is_vercel
+    options = {
+        "pool_pre_ping": True,
+        "pool_recycle": 280,
+    }
+    if on_vercel:
+        options.update(pool_size=1, max_overflow=0)
+
+    url = make_url(database_uri)
+    if (
+        url.drivername == "postgresql+psycopg"
+        and url.port == 6543
+        and url.host
+        and url.host.endswith(".pooler.supabase.com")
+    ):
+        options["connect_args"] = {"prepare_threshold": None}
+
+    return options
+
+
+DATABASE_URI = build_database_uri()
+
+
 class Config:
     """Application configuration for Student Scholarship Management System."""
 
     SECRET_KEY = os.environ.get("SECRET_KEY", "change-me-in-production-ssms-secret-key-2026")
-    SQLALCHEMY_DATABASE_URI = build_mysql_uri()
+    SQLALCHEMY_DATABASE_URI = DATABASE_URI
     SQLALCHEMY_TRACK_MODIFICATIONS = False
-    SQLALCHEMY_ENGINE_OPTIONS = {
-        "pool_pre_ping": True,
-        "pool_recycle": 280,
-    }
+    SQLALCHEMY_ENGINE_OPTIONS = build_engine_options(DATABASE_URI)
 
     UPLOAD_FOLDER = os.path.join(RUNTIME_DIR, "uploads")
     PHOTO_UPLOAD_FOLDER = os.path.join(UPLOAD_FOLDER, "photos")
