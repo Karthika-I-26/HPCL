@@ -11,7 +11,17 @@ from sqlalchemy import case, func, inspect, text
 from sqlalchemy.schema import CreateIndex, CreateTable
 from werkzeug.utils import secure_filename
 
-from models import Admin, Application, Document, Scholarship, Student, db
+from models import (
+    Admin,
+    Application,
+    ChangeHistory,
+    DeletedApplication,
+    Document,
+    Scholarship,
+    Student,
+    VerificationHistory,
+    db,
+)
 
 EMAIL_REGEX = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 MOBILE_REGEX = re.compile(r"^[0-9+\-\s()]{7,20}$")
@@ -621,10 +631,38 @@ def ensure_schema_columns() -> None:
             db.session.commit()
 
 
+def ensure_history_schema(app=None) -> None:
+    """Lazily ensure history tables and columns exist on existing databases (e.g. Vercel)."""
+    target_app = app or current_app
+    if target_app.extensions.get("history_schema_ready"):
+        return
+
+    with db.engine.begin() as conn:
+        VerificationHistory.__table__.create(bind=conn, checkfirst=True)
+        DeletedApplication.__table__.create(bind=conn, checkfirst=True)
+        ChangeHistory.__table__.create(bind=conn, checkfirst=True)
+
+        inspector = inspect(conn)
+        if "deleted_applications" in inspector.get_table_names():
+            deleted_cols = {
+                col["name"] for col in inspector.get_columns("deleted_applications")
+            }
+            if "deleted_by" not in deleted_cols:
+                stmt = (
+                    "ALTER TABLE deleted_applications ADD COLUMN IF NOT EXISTS deleted_by VARCHAR(80)"
+                    if conn.dialect.name == "postgresql"
+                    else "ALTER TABLE deleted_applications ADD COLUMN deleted_by VARCHAR(80)"
+                )
+                conn.execute(text(stmt))
+
+    target_app.extensions["history_schema_ready"] = True
+
+
 def seed_initial_data(app) -> None:
     """Seed default admin, scholarships, and realistic sample applications if DB is empty."""
     with app.app_context():
         ensure_schema_columns()
+        app.extensions["history_schema_ready"] = True
         os.makedirs(app.config["PHOTO_UPLOAD_FOLDER"], exist_ok=True)
         os.makedirs(app.config["DOCUMENT_UPLOAD_FOLDER"], exist_ok=True)
 

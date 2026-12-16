@@ -7,7 +7,12 @@ from routes.applications import applications_bp
 from routes.auth import auth_bp
 from routes.colleges import colleges_bp
 from routes.dashboard import dashboard_bp
-from routes.helpers import get_csrf_token, seed_initial_data, validate_csrf
+from routes.helpers import (
+    ensure_history_schema,
+    get_csrf_token,
+    seed_initial_data,
+    validate_csrf,
+)
 from routes.reports import reports_bp
 from routes.students import students_bp
 from routes.verification import verification_bp
@@ -65,6 +70,12 @@ def create_app(config_object=Config, init_db: bool | None = None) -> Flask:
     @app.context_processor
     def inject_globals():
         return {"csrf_token": get_csrf_token}
+
+    @app.before_request
+    def ensure_runtime_history_schema():
+        if request.endpoint == "static":
+            return
+        ensure_history_schema(app)
 
     @app.before_request
     def check_csrf():

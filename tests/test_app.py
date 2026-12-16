@@ -2782,6 +2782,89 @@ def test_section_wise_history_tracks_all_changes_with_admin(client, app_instance
     )
 
 
+def test_history_schema_auto_migrates_when_init_db_is_false(tmp_path):
+    from sqlalchemy import create_engine, text
+    from app import create_app
+
+    db_path = tmp_path / "legacy_vercel.db"
+    db_uri = f"sqlite:///{db_path}"
+
+    # Create a legacy DB missing change_history table and deleted_applications.deleted_by
+    legacy_app = create_app(type("InitCfg", (TestConfig,), {"SQLALCHEMY_DATABASE_URI": db_uri}), init_db=True)
+    with legacy_app.app_context():
+        from models import Application, Scholarship, Student, db
+
+        scholarship = Scholarship.query.first()
+        student = Student(
+            student_name="Legacy Student",
+            college_name="Legacy College",
+            current_year="1st Year",
+            mobile_number="9876543210",
+            community_certificate_attached="Yes",
+            income_certificate_attached="Yes",
+        )
+        db.session.add(student)
+        db.session.flush()
+        application = Application(
+            student_id=student.student_id,
+            scholarship_id=scholarship.scholarship_id,
+            academic_year="2025",
+            application_date=date(2025, 6, 1),
+            cgpa=8.5,
+            percentage_grade="85",
+            application_status="Pending",
+        )
+        db.session.add(application)
+        db.session.commit()
+        legacy_app_id = application.application_id
+        db.session.remove()
+        db.engine.dispose()
+
+    engine = create_engine(db_uri)
+    with engine.begin() as conn:
+        conn.execute(text("DROP TABLE IF EXISTS change_history"))
+        conn.execute(
+            text(
+                "CREATE TABLE deleted_applications_old ("
+                "deleted_record_id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "original_application_id INTEGER NOT NULL, "
+                "academic_year VARCHAR(20) NOT NULL, "
+                "snapshot JSON NOT NULL, "
+                "deleted_at DATETIME NOT NULL)"
+            )
+        )
+        conn.execute(text("DROP TABLE deleted_applications"))
+        conn.execute(
+            text("ALTER TABLE deleted_applications_old RENAME TO deleted_applications")
+        )
+    engine.dispose()
+
+    class LegacyVercelConfig(TestConfig):
+        SQLALCHEMY_DATABASE_URI = db_uri
+
+    # Simulate Vercel runtime (init_db=False)
+    runtime_app = create_app(LegacyVercelConfig, init_db=False)
+    runtime_client = runtime_app.test_client()
+    login_as_admin(runtime_client)
+
+    approve_res = runtime_client.patch(
+        f"/api/applications/{legacy_app_id}/approval",
+        json={"action": "approve", "admin_remarks": "Approved on Vercel"},
+    )
+    assert approve_res.status_code == 200
+
+    delete_res = runtime_client.delete(f"/api/applications/{legacy_app_id}")
+    assert delete_res.status_code == 200
+
+    history_res = runtime_client.get("/api/history?academic_year=2025")
+    assert history_res.status_code == 200
+    payload = history_res.get_json()
+    assert len(payload["sections"]["deleted_records"]) == 1
+    assert payload["sections"]["deleted_records"][0]["deleted_by"] == "admin"
+    assert len(payload["sections"]["edited_records"]) == 1
+
+
+
 
 
 
