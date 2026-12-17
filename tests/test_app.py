@@ -147,7 +147,8 @@ def test_admin_login_and_logout(client):
     assert b"History" in ok.data
     assert b"Deleted Records" not in ok.data
     assert b'href="/history' in ok.data
-    assert b'id="btnDeleteImportedRecords" disabled' in ok.data
+    assert b'id="btnDeleteImportedRecords">' in ok.data
+    assert b'id="btnDeleteImportedRecords" disabled' not in ok.data
     assert b'id="card-total"' in ok.data
     assert b'id="card-approved"' in ok.data
     assert b'id="card-pending"' in ok.data
@@ -2907,6 +2908,78 @@ def test_api_500_returns_json_and_unassigned_put_keeps_none(client, app_instance
     err_json = err_res.get_json()
     assert "RuntimeError" in err_json["error"]
     assert "Simulated database failure" in err_json["error"]
+
+
+def test_delete_applications_by_year_archives_all_year_records(client, app_instance):
+    login_as_admin(client)
+    with app_instance.app_context():
+        from models import Application, ChangeHistory, DeletedApplication, Scholarship, Student, db
+
+        scholarship = Scholarship.query.first()
+        s1 = Student(
+            student_name="Year2025 A",
+            college_name="College A",
+            current_year="1st Year",
+            mobile_number="9876543211",
+        )
+        s2 = Student(
+            student_name="Year2025 B",
+            college_name="College B",
+            current_year="2nd Year",
+            mobile_number="9876543212",
+        )
+        s3 = Student(
+            student_name="Year2026 C",
+            college_name="College C",
+            current_year="1st Year",
+            mobile_number="9876543213",
+        )
+        db.session.add_all([s1, s2, s3])
+        db.session.flush()
+        db.session.add_all(
+            [
+                Application(
+                    student_id=s1.student_id,
+                    scholarship_id=scholarship.scholarship_id,
+                    academic_year="2025",
+                    application_date=date(2025, 6, 1),
+                    cgpa=8.0,
+                    percentage_grade="80",
+                ),
+                Application(
+                    student_id=s2.student_id,
+                    scholarship_id=scholarship.scholarship_id,
+                    academic_year="2025",
+                    application_date=date(2025, 6, 2),
+                    cgpa=8.5,
+                    percentage_grade="85",
+                ),
+                Application(
+                    student_id=s3.student_id,
+                    scholarship_id=scholarship.scholarship_id,
+                    academic_year="2026",
+                    application_date=date(2026, 6, 1),
+                    cgpa=9.0,
+                    percentage_grade="90",
+                ),
+            ]
+        )
+        db.session.commit()
+
+    missing_year = client.delete("/api/applications/by-year")
+    assert missing_year.status_code == 400
+
+    res = client.delete("/api/applications/by-year?academic_year=2025")
+    assert res.status_code == 200
+    assert res.get_json()["deleted_count"] == 2
+
+    assert client.get("/api/applications?academic_year=2025").get_json()["total_filtered"] == 0
+    assert client.get("/api/applications?academic_year=2026").get_json()["total_filtered"] == 1
+
+    history_payload = client.get("/api/history?academic_year=2025").get_json()
+    assert len(history_payload["sections"]["deleted_records"]) == 2
+    assert len(history_payload["sections"]["deleted_activity"]) == 2
+
 
 
 

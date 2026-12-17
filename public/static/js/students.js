@@ -116,10 +116,6 @@
     }
 
     if (button.dataset.schemeAction !== "delete") return;
-    const scholarshipName = row.cells[0].textContent.trim();
-    if (!window.confirm(`Delete the "${scholarshipName}" scheme? Schemes used by applications cannot be deleted.`)) {
-      return;
-    }
 
     button.disabled = true;
     try {

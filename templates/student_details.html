@@ -240,9 +240,6 @@
       let manualRejectConfirmed = false;
 
       if (status === "Rejected") {
-        if (!confirm("Manual permission required: confirm rejecting this application?")) {
-          return;
-        }
         manualRejectConfirmed = true;
       }
 
@@ -286,7 +283,6 @@
     const btn = e.target.closest(".btn-delete-doc");
     if (!btn) return;
     const docId = btn.getAttribute("data-doc-id");
-    if (!confirm("Remove this document permanently?")) return;
     try {
       const data = await apiFetch(`/api/documents/${docId}`, { method: "DELETE" });
       showToast(data.message, "success");

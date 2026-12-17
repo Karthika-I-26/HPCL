@@ -284,9 +284,6 @@
   document.getElementById("btnMergeDuplicates").addEventListener("click", async () => {
     const applicationIds = Array.from(selectedDuplicateApplicationIds);
     if (applicationIds.length < 2) return;
-    if (!window.confirm(
-      `Merge ${applicationIds.length} selected duplicate rows? The newest row will be kept.`
-    )) return;
 
     const button = document.getElementById("btnMergeDuplicates");
     button.disabled = true;

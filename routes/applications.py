@@ -745,6 +745,42 @@ def api_delete_latest_import():
     )
 
 
+@applications_bp.route("/api/applications/by-year", methods=["DELETE"])
+@login_required
+def api_delete_applications_by_year():
+    academic_year = (request.args.get("academic_year") or "").strip()
+    if not academic_year:
+        return jsonify({"error": "Select an academic year to delete its records."}), 400
+
+    applications = Application.query.filter(
+        Application.academic_year == academic_year
+    ).all()
+    if not applications:
+        return jsonify(
+            {"error": f"No application records found for academic year {academic_year}."}
+        ), 404
+
+    deleted_count = 0
+    for application in applications:
+        _archive_application(application)
+        deleted_count += 1
+
+    db.session.commit()
+    session.pop("latest_import_application_ids", None)
+
+    return jsonify(
+        {
+            "message": (
+                f"Moved all {deleted_count} application record"
+                f"{'' if deleted_count == 1 else 's'} for academic year {academic_year} to History."
+            ),
+            "deleted_count": deleted_count,
+            "academic_year": academic_year,
+            "stats": get_dashboard_statistics(academic_year),
+        }
+    )
+
+
 @applications_bp.route("/api/applications/export-excel", methods=["GET"])
 @login_required
 def export_applications_excel():

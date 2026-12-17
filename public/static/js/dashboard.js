@@ -514,19 +514,29 @@
     }
   }
 
-  function openBulkDeleteModal() {
+  async function openBulkDeleteModal() {
     const count = state.selectedIds.size;
     if (count === 0) return;
 
-    state.bulkDeleteSelected = true;
-    state.deleteTargetId = null;
-    state.deleteImportedRecords = false;
-    const confirmButton = document.getElementById("btnConfirmDelete");
-    confirmButton.className = "btn btn-danger btn-sm px-3";
-    document.getElementById("deleteConfirmText").textContent =
-      `Move ${count} selected application record${count === 1 ? "" : "s"} to History?`;
-    confirmButton.textContent = "Delete Selected";
-    modals.deleteConfirm.show();
+    const button = document.getElementById("btnDeleteSelected");
+    button.disabled = true;
+    try {
+      const data = await apiFetch("/api/applications/bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "delete",
+          application_ids: Array.from(state.selectedIds),
+        }),
+      });
+      state.selectedIds.clear();
+      showToast(data.message, "success");
+      await refreshFilterDropdowns();
+      await fetchApplications();
+    } catch (err) {
+      showToast(err.message, "danger");
+      button.disabled = state.selectedIds.size === 0;
+    }
   }
 
   function findApplication(id) {
@@ -794,24 +804,37 @@
 
   async function refreshLatestImportAction() {
     const button = document.getElementById("btnDeleteImportedRecords");
+    button.disabled = false;
     try {
       const data = await apiFetch("/api/applications/latest-import");
-      button.disabled = data.count === 0;
       button.setAttribute("data-count", String(data.count));
     } catch (err) {
-      button.disabled = true;
+      // Keep Delete Imported Records button active at all times
     }
   }
 
-  document.getElementById("btnDeleteImportedRecords").addEventListener("click", (e) => {
-    const count = Number(e.currentTarget.getAttribute("data-count") || 0);
-    state.deleteTargetId = null;
-    state.bulkDeleteSelected = false;
-    state.deleteImportedRecords = true;
-    document.getElementById("deleteConfirmText").textContent =
-      `Move all ${count} application record${count === 1 ? "" : "s"} from the most recently uploaded CSV/Excel file to History?`;
-    document.getElementById("btnConfirmDelete").textContent = "Delete Imported Records";
-    modals.deleteConfirm.show();
+  document.getElementById("btnDeleteImportedRecords").addEventListener("click", async (e) => {
+    const button = e.currentTarget;
+    const academicYear = document.getElementById("filterAcademicYear").value;
+    if (!academicYear) {
+      showToast("Please select an academic year to delete its records.", "warning");
+      return;
+    }
+    try {
+      const data = await apiFetch(
+        `/api/applications/by-year?academic_year=${encodeURIComponent(academicYear)}`,
+        { method: "DELETE" }
+      );
+      state.selectedIds.clear();
+      state.expandedIds.clear();
+      showToast(data.message, "success");
+      await refreshFilterDropdowns();
+      await fetchApplications();
+    } catch (err) {
+      showToast(err.message, "danger");
+    } finally {
+      button.disabled = false;
+    }
   });
 
   document.getElementById("uploadCsvForm").addEventListener("submit", async (e) => {
@@ -871,7 +894,6 @@
         openCorrectionRemarksModal(appId);
         return;
       }
-      if (action === "approve" && !window.confirm(`Approve ${app.formatted_application_id}?`)) return;
       try {
         await saveApprovalAction(appId, action);
       } catch (err) {
@@ -888,14 +910,20 @@
 
     const deleteBtn = e.target.closest(".btn-delete-app");
     if (deleteBtn) {
-      state.deleteTargetId = deleteBtn.getAttribute("data-id");
-      state.bulkDeleteSelected = false;
-      state.deleteImportedRecords = false;
-      const label = deleteBtn.getAttribute("data-label");
-      document.getElementById("deleteConfirmText").textContent =
-        `Move the application record for ${label} to History?`;
-      document.getElementById("btnConfirmDelete").textContent = "Delete Record";
-      modals.deleteConfirm.show();
+      const deleteId = deleteBtn.getAttribute("data-id");
+      deleteBtn.disabled = true;
+      try {
+        const data = await apiFetch(`/api/applications/${deleteId}`, {
+          method: "DELETE",
+        });
+        state.expandedIds.delete(Number(deleteId));
+        state.selectedIds.delete(Number(deleteId));
+        showToast(data.message, "success");
+        await fetchApplications();
+      } catch (err) {
+        showToast(err.message, "danger");
+        deleteBtn.disabled = false;
+      }
       return;
     }
 
@@ -961,12 +989,6 @@
     const formData = new FormData(e.target);
 
     if (formData.get("application_status") === "Rejected") {
-      const existingApp = findApplication(editId);
-      if (!existingApp || existingApp.application_status !== "Rejected") {
-        if (!confirm("Manual permission required: confirm rejecting this application?")) {
-          return;
-        }
-      }
       formData.set("manual_reject_confirmed", "true");
     }
 
@@ -1069,7 +1091,6 @@
         state.deleteImportedRecords = false;
         modals.deleteConfirm.hide();
         document.getElementById("btnConfirmDelete").textContent = "Delete Record";
-        document.getElementById("btnDeleteImportedRecords").disabled = true;
         showToast(data.message, "success");
         await refreshFilterDropdowns();
         await fetchApplications();
