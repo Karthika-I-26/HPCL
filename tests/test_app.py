@@ -2864,6 +2864,52 @@ def test_history_schema_auto_migrates_when_init_db_is_false(tmp_path):
     assert len(payload["sections"]["edited_records"]) == 1
 
 
+def test_api_500_returns_json_and_unassigned_put_keeps_none(client, app_instance, monkeypatch):
+    login_as_admin(client)
+    with app_instance.app_context():
+        from models import Application, Student, db
+
+        student = Student(
+            student_name="Unassigned Student",
+            college_name="Test College",
+            current_year="1st Year",
+            mobile_number="9876543210",
+        )
+        db.session.add(student)
+        db.session.flush()
+        app_row = Application(
+            student_id=student.student_id,
+            scholarship_id=None,
+            academic_year="2025",
+            application_date=date(2025, 6, 1),
+            cgpa=8.0,
+            percentage_grade="80",
+            application_status="Pending",
+        )
+        db.session.add(app_row)
+        db.session.commit()
+        app_id = app_row.application_id
+
+    put_res = client.put(
+        f"/api/applications/{app_id}",
+        json={"percentage_grade": "85", "application_status": "Pending"},
+    )
+    assert put_res.status_code == 200
+    assert put_res.get_json()["application"]["scholarship_id"] is None
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("Simulated database failure")
+
+    monkeypatch.setattr("routes.applications.db.get_or_404", boom)
+    app_instance.config["PROPAGATE_EXCEPTIONS"] = False
+    err_res = client.delete(f"/api/applications/{app_id}")
+    assert err_res.status_code == 500
+    err_json = err_res.get_json()
+    assert "RuntimeError" in err_json["error"]
+    assert "Simulated database failure" in err_json["error"]
+
+
+
 
 
 

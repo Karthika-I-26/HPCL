@@ -93,6 +93,27 @@ def create_app(config_object=Config, init_db: bool | None = None) -> Flask:
             return jsonify({"error": "Uploaded file exceeds the 10 MB size limit."}), 413
         return "Uploaded file is too large (max 10 MB).", 413
 
+    @app.errorhandler(500)
+    def internal_server_error(err):
+        original = getattr(err, "original_exception", err)
+        app.logger.exception("Unhandled 500 error on %s", request.path, exc_info=original)
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+        if request.path.startswith("/api/"):
+            detail = str(getattr(original, "orig", None) or original or "Internal server error.")
+            detail = detail.splitlines()[0][:240]
+            return (
+                jsonify(
+                    {
+                        "error": f"Server error ({type(original).__name__}): {detail}"
+                    }
+                ),
+                500,
+            )
+        return "Internal server error.", 500
+
     app.register_blueprint(auth_bp)
     app.register_blueprint(colleges_bp)
     app.register_blueprint(dashboard_bp)

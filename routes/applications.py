@@ -1118,7 +1118,9 @@ def api_update_application(application_id: int):
             setattr(student, field, value)
 
     if "scholarship_id" not in payload:
-        payload["scholarship_id"] = str(application.scholarship_id)
+        payload["scholarship_id"] = (
+            "" if application.scholarship_id is None else str(application.scholarship_id)
+        )
     if not payload.get("academic_year"):
         payload["academic_year"] = application.academic_year
 

@@ -642,18 +642,23 @@ def ensure_history_schema(app=None) -> None:
         DeletedApplication.__table__.create(bind=conn, checkfirst=True)
         ChangeHistory.__table__.create(bind=conn, checkfirst=True)
 
-        inspector = inspect(conn)
-        if "deleted_applications" in inspector.get_table_names():
-            deleted_cols = {
-                col["name"] for col in inspector.get_columns("deleted_applications")
-            }
-            if "deleted_by" not in deleted_cols:
-                stmt = (
-                    "ALTER TABLE deleted_applications ADD COLUMN IF NOT EXISTS deleted_by VARCHAR(80)"
-                    if conn.dialect.name == "postgresql"
-                    else "ALTER TABLE deleted_applications ADD COLUMN deleted_by VARCHAR(80)"
+        if conn.dialect.name == "postgresql":
+            conn.execute(
+                text(
+                    "ALTER TABLE deleted_applications "
+                    "ADD COLUMN IF NOT EXISTS deleted_by VARCHAR(80)"
                 )
-                conn.execute(text(stmt))
+            )
+        else:
+            inspector = inspect(conn)
+            if "deleted_applications" in inspector.get_table_names():
+                deleted_cols = {
+                    col["name"] for col in inspector.get_columns("deleted_applications")
+                }
+                if "deleted_by" not in deleted_cols:
+                    conn.execute(
+                        text("ALTER TABLE deleted_applications ADD COLUMN deleted_by VARCHAR(80)")
+                    )
 
     target_app.extensions["history_schema_ready"] = True
 

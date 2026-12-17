@@ -239,7 +239,12 @@ def student_verification_flags(student: Student, academic_year: str | None = Non
     """Return whether a student is currently flagged as needs_review or duplicate."""
     awaiting = student.student_id in _students_awaiting_revalidation()
     has_issues = bool(_student_issues(student))
-    all_students = Student.query.order_by(Student.student_id.asc()).all()
+    student_query = Student.query
+    if academic_year:
+        student_query = student_query.filter(
+            Student.applications.any(Application.academic_year == academic_year)
+        )
+    all_students = student_query.order_by(Student.student_id.asc()).all()
     is_duplicate = student.student_id in _duplicate_student_ids(all_students, academic_year)
     return {
         "needs_review": has_issues or awaiting,
