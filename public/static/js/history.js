@@ -24,7 +24,8 @@
   const SECTION_BADGES = {
     deleted_records: { label: "Deleted Records", cls: "text-bg-danger" },
     edited_records: { label: "Edited Records", cls: "text-bg-primary" },
-    duplicates: { label: "Duplicates", cls: "text-bg-dark" },
+    duplicates: { label: "Merge Option", cls: "text-bg-dark" },
+    merge_option: { label: "Merge Option", cls: "text-bg-dark" },
     needs_review: { label: "Needs Review", cls: "text-bg-warning" },
   };
 
@@ -80,7 +81,7 @@
       renderStandardHistoryTable(
         duplicatesTableBody,
         cachedSections.duplicates || [],
-        "No duplicate changes recorded for this selection.",
+        "No merge history recorded for this selection.",
         true
       );
     } else if (activeSection === "needs_review") {
@@ -258,7 +259,7 @@
     document.getElementById("badgeEditedSection").textContent =
       `${editedCount} change${editedCount === 1 ? "" : "s"}`;
     document.getElementById("badgeDuplicatesSection").textContent =
-      `${duplicatesCount} change${duplicatesCount === 1 ? "" : "s"}`;
+      `${duplicatesCount} merge${duplicatesCount === 1 ? "" : "s"}`;
     document.getElementById("badgeNeedsReviewSection").textContent =
       `${needsReviewCount} change${needsReviewCount === 1 ? "" : "s"}`;
   }

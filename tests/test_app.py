@@ -2652,6 +2652,9 @@ def test_section_wise_history_tracks_all_changes_with_admin(client, app_instance
     assert b'data-history-section="deleted_records"' in history_page.data
     assert b'data-history-section="edited_records"' in history_page.data
     assert b'data-history-section="duplicates"' in history_page.data
+    assert b"Merge Option" in history_page.data
+    assert b"3. Merge Option" in history_page.data
+    assert b"Changes Made to Duplicates" not in history_page.data
     assert b'data-history-section="needs_review"' in history_page.data
     assert b'class="ssms-panel mb-4 d-none" id="section-deleted-records"' in history_page.data
     assert b'class="ssms-panel mb-4 d-none" id="section-edited-records"' in history_page.data

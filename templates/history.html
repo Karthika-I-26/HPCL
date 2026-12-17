@@ -9,7 +9,7 @@
       <i class="bi bi-clock-history me-2 text-primary"></i>History
     </h1>
     <p class="text-muted small mb-0">
-      Section-wise audit log of deleted records, edited records, duplicate changes, and needs review updates along with the administrator who made each change.
+      Section-wise audit log of deleted records, edited records, merge option history, and needs review updates along with the administrator who made each change.
     </p>
   </div>
   <div class="d-flex flex-wrap align-items-center gap-2">
@@ -59,7 +59,7 @@
   <div class="col-6 col-lg-3">
     <button type="button" class="stat-card stat-card-correction d-flex align-items-center justify-content-between py-2 px-3 w-100 text-start history-section-card" data-history-section="duplicates" aria-expanded="false" aria-controls="section-duplicates">
       <div>
-        <div class="stat-label">Duplicates</div>
+        <div class="stat-label">Merge Option</div>
         <div class="stat-value fs-4" id="countDuplicates">0</div>
       </div>
       <span class="stat-icon"><i class="bi bi-intersect"></i></span>
@@ -182,11 +182,11 @@
   </div>
 </section>
 
-<!-- Section 3: Changes Made to Duplicates -->
+<!-- Section 3: Merge Option -->
 <section class="ssms-panel mb-4 d-none" id="section-duplicates">
   <div class="ssms-panel-header">
-    <span><i class="bi bi-intersect me-2"></i>3. Changes Made to Duplicates</span>
-    <span class="badge bg-light text-dark" id="badgeDuplicatesSection">0 changes</span>
+    <span><i class="bi bi-intersect me-2"></i>3. Merge Option</span>
+    <span class="badge bg-light text-dark" id="badgeDuplicatesSection">0 merges</span>
   </div>
   <div class="table-responsive">
     <table class="table table-bordered ssms-table align-middle mb-0">
@@ -196,15 +196,15 @@
           <th>Academic Year</th>
           <th>Record</th>
           <th>Action</th>
-          <th>Change / Merge</th>
-          <th>Previous</th>
-          <th>Updated</th>
+          <th>Merge Type</th>
+          <th>Merged From</th>
+          <th>Kept Record</th>
           <th>Details</th>
           <th>Administrator</th>
         </tr>
       </thead>
       <tbody id="duplicatesHistoryTableBody">
-        <tr><td colspan="9" class="text-center py-4 text-muted">Loading duplicate changes...</td></tr>
+        <tr><td colspan="9" class="text-center py-4 text-muted">Loading merge option history...</td></tr>
       </tbody>
     </table>
   </div>
@@ -239,5 +239,5 @@
 {% endblock %}
 
 {% block extra_scripts %}
-<script src="{{ url_for('static', filename='js/history.js', v='3') }}"></script>
+<script src="{{ url_for('static', filename='js/history.js', v='4') }}"></script>
 {% endblock %}

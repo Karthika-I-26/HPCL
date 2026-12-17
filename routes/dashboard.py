@@ -243,7 +243,12 @@ def api_history():
 
     for entry in change_entries:
         item = entry.to_dict()
-        if entry.section in grouped:
+        if entry.section in ("duplicates", "merge_option"):
+            if entry.action == "merged_duplicates":
+                grouped["duplicates"].append(item)
+            else:
+                continue
+        elif entry.section in grouped:
             grouped[entry.section].append(item)
         if entry.section == "deleted_records" and entry.action == "deleted" and entry.application_id:
             logged_deleted_app_ids.add(entry.application_id)

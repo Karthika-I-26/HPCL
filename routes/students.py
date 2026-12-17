@@ -272,19 +272,6 @@ def api_update_student(student_id: int):
                     performed_by=current_user.username,
                     field_name=field,
                 )
-            if verification_flags["duplicate"] or verification_context == "duplicates":
-                record_change_history(
-                    section="duplicates",
-                    action="corrected",
-                    academic_year=resolved_year,
-                    student_id=student.student_id,
-                    record_label=student_label,
-                    field_or_target=field_label,
-                    previous_value=previous_value,
-                    new_value=value,
-                    performed_by=current_user.username,
-                    field_name=field,
-                )
         setattr(student, field, value)
 
     db.session.commit()

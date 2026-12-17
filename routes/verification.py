@@ -660,12 +660,17 @@ def api_merge_duplicate_students():
                 db.session.delete(application)
                 merged_duplicate_row_count += 1
 
+    db.session.flush()
     older_labels = [
         f"{student.student_name} (Student #{student.student_id})"
         for student in older_students
     ]
     latest_keeper_app = max(
-        keeper.applications,
+        (
+            application
+            for application in keeper.applications
+            if application not in db.session.deleted
+        ),
         key=lambda application: application.application_id,
         default=None,
     )
