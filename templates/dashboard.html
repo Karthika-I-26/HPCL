@@ -84,7 +84,7 @@
 <div class="ssms-panel mb-3">
   <div class="ssms-panel-header">
     <span><i class="bi bi-search me-2"></i>Search &amp; Filter Student Applications</span>
-    <span class="small fw-normal opacity-75">Filter by student name, location, college, course, year, community, mobile number, or approval status</span>
+    <span class="small fw-normal opacity-75">Filter by student name, location, college, year, community, mobile number, or approval status</span>
   </div>
   <div class="ssms-panel-body">
     <form id="searchFilterForm" class="row g-2 align-items-end">
@@ -96,11 +96,11 @@
         <label for="filterAccountNo" class="form-label-compact">Account No.</label>
         <input type="text" class="form-control form-control-sm" id="filterAccountNo" placeholder="e.g., 304810294811">
       </div>
-      <div class="col-md-4 col-lg-2">
+      <div class="col-md-4 col-lg-3">
         <label for="filterMobileNumber" class="form-label-compact">Mobile Number</label>
         <input type="text" class="form-control form-control-sm" id="filterMobileNumber" placeholder="e.g., 9845123401">
       </div>
-      <div class="col-md-4 col-lg-3">
+      <div class="col-md-4 col-lg-4">
         <label for="filterCollegeName" class="form-label-compact">College Name</label>
         <input type="text" class="form-control form-control-sm" id="filterCollegeName" list="collegeOptions" placeholder="e.g., National Institute...">
         <datalist id="collegeOptions">
@@ -108,10 +108,6 @@
             <option value="{{ col }}"></option>
           {% endfor %}
         </datalist>
-      </div>
-      <div class="col-md-4 col-lg-2">
-        <label for="filterCourse" class="form-label-compact">Course</label>
-        <input type="text" class="form-control form-control-sm" id="filterCourse" placeholder="e.g., B.Tech CSE">
       </div>
       <div class="col-md-4 col-lg-2">
         <label for="filterCurrentYear" class="form-label-compact">Academic Year</label>
@@ -682,5 +678,5 @@
 {% endblock %}
 
 {% block extra_scripts %}
-<script src="{{ url_for('static', filename='js/dashboard.js', v='2') }}"></script>
+<script src="{{ url_for('static', filename='js/dashboard.js', v='3') }}"></script>
 {% endblock %}

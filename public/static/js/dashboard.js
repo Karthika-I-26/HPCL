@@ -176,7 +176,6 @@
       mobile_number: document.getElementById("filterMobileNumber").value.trim(),
       college_name: document.getElementById("filterCollegeName").value.trim(),
       location: document.getElementById("filterLocation").value,
-      course: document.getElementById("filterCourse").value.trim(),
       current_year: document.getElementById("filterCurrentYear").value.trim(),
       community: document.getElementById("filterCommunity").value.trim(),
       department: document.getElementById("filterDepartment").value,

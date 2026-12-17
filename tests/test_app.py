@@ -149,6 +149,7 @@ def test_admin_login_and_logout(client):
     assert b'href="/history' in ok.data
     assert b'id="btnDeleteImportedRecords">' in ok.data
     assert b'id="btnDeleteImportedRecords" disabled' not in ok.data
+    assert b'id="filterCourse"' not in ok.data
     assert b'id="card-total"' in ok.data
     assert b'id="card-approved"' in ok.data
     assert b'id="card-pending"' in ok.data
