@@ -30,6 +30,9 @@
           <div class="input-group">
             <span class="input-group-text bg-light"><i class="bi bi-lock-fill text-danger"></i></span>
             <input type="password" class="form-control" id="password" name="password" placeholder="Enter password" required>
+            <button type="button" class="btn btn-outline-secondary" id="togglePasswordVisibility" aria-label="Show password" aria-pressed="false" title="Show password">
+              <i class="bi bi-eye" aria-hidden="true"></i>
+            </button>
           </div>
         </div>
 
@@ -50,9 +53,30 @@
           <i class="bi bi-shield-lock me-1 text-primary"></i> Restricted to Authorized Scholarship Administrators
         </span>
         <p class="small text-muted mt-3 mb-0">All administrator accounts sign in here.</p>
-        <a class="small" href="{{ url_for('colleges.login') }}">College Portal Login</a>
       </div>
     </div>
   </div>
 </div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+(function () {
+  const passwordInput = document.getElementById("password");
+  const toggleButton = document.getElementById("togglePasswordVisibility");
+  if (!passwordInput || !toggleButton) return;
+
+  toggleButton.addEventListener("click", () => {
+    const showing = passwordInput.type === "text";
+    passwordInput.type = showing ? "password" : "text";
+    toggleButton.setAttribute("aria-pressed", String(!showing));
+    toggleButton.setAttribute("aria-label", showing ? "Show password" : "Hide password");
+    toggleButton.setAttribute("title", showing ? "Show password" : "Hide password");
+    const icon = toggleButton.querySelector("i");
+    if (icon) {
+      icon.className = showing ? "bi bi-eye" : "bi bi-eye-slash";
+    }
+  });
+})();
+</script>
 {% endblock %}

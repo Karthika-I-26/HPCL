@@ -136,6 +136,12 @@ def test_unauthorized_access_blocked(client):
 
 
 def test_admin_login_and_logout(client):
+    login_page = client.get("/login")
+    assert login_page.status_code == 200
+    assert b'id="togglePasswordVisibility"' in login_page.data
+    assert b"College Portal Login" not in login_page.data
+    assert b"/college/login" not in login_page.data
+
     bad = client.post("/login", data={"username": "admin", "password": "wrong"})
     assert bad.status_code == 401
     assert b"Invalid username or password" in bad.data
