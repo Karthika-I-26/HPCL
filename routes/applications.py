@@ -820,6 +820,9 @@ def export_applications_excel():
                 st.mobile_number or "",
             ]
         )
+        for cell in ws[ws.max_row]:
+            if isinstance(cell.value, str):
+                cell.data_type = "s"
 
     for col in ws.columns:
         max_len = max((len(str(c.value or "")) for c in col), default=12)

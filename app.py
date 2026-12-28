@@ -44,6 +44,20 @@ def create_app(config_object=Config, init_db: bool | None = None) -> Flask:
     app = Flask(__name__, static_folder=static_folder)
     app.config.from_object(config_object)
 
+    secret_key = app.config.get("SECRET_KEY")
+    if not isinstance(secret_key, str) or len(secret_key) < 32:
+        raise RuntimeError("SECRET_KEY must be at least 32 characters.")
+    admin_username = app.config.get("DEFAULT_ADMIN_USERNAME")
+    if not isinstance(admin_username, str) or not admin_username.strip():
+        raise RuntimeError("ADMIN_USERNAME must be configured.")
+    if len(admin_username.strip()) > 80:
+        raise RuntimeError("ADMIN_USERNAME must be 80 characters or fewer.")
+    admin_password = app.config.get("DEFAULT_ADMIN_PASSWORD")
+    if not isinstance(admin_password, str) or not admin_password:
+        raise RuntimeError("ADMIN_PASSWORD must be configured.")
+    if len(admin_password) < 12:
+        raise RuntimeError("ADMIN_PASSWORD must be at least 12 characters.")
+
     os.makedirs(app.config["PHOTO_UPLOAD_FOLDER"], exist_ok=True)
     os.makedirs(app.config["DOCUMENT_UPLOAD_FOLDER"], exist_ok=True)
     os.makedirs(app.config["REPORTS_FOLDER"], exist_ok=True)
@@ -102,16 +116,7 @@ def create_app(config_object=Config, init_db: bool | None = None) -> Flask:
         except Exception:
             pass
         if request.path.startswith("/api/"):
-            detail = str(getattr(original, "orig", None) or original or "Internal server error.")
-            detail = detail.splitlines()[0][:240]
-            return (
-                jsonify(
-                    {
-                        "error": f"Server error ({type(original).__name__}): {detail}"
-                    }
-                ),
-                500,
-            )
+            return jsonify({"error": "Internal server error."}), 500
         return "Internal server error.", 500
 
     app.register_blueprint(auth_bp)

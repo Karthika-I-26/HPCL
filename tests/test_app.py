@@ -47,7 +47,10 @@ def client(app_instance):
 def login_as_admin(client):
     return client.post(
         "/login",
-        data={"username": "admin", "password": "Admin@123"},
+        data={
+            "username": "admin",
+            "password": client.application.config["DEFAULT_ADMIN_PASSWORD"],
+        },
         follow_redirects=True,
     )
 
@@ -59,6 +62,21 @@ def test_vercel_requires_production_environment(monkeypatch):
 
     with pytest.raises(RuntimeError, match="DATABASE_URL"):
         create_app(TestConfig, init_db=False)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"SECRET_KEY": "weak"}, "SECRET_KEY must be at least 32 characters"),
+        ({"DEFAULT_ADMIN_USERNAME": None}, "ADMIN_USERNAME must be configured"),
+        ({"DEFAULT_ADMIN_PASSWORD": "short"}, "ADMIN_PASSWORD must be at least 12"),
+    ],
+)
+def test_app_rejects_weak_authentication_configuration(overrides, message):
+    unsafe_config = type("UnsafeConfig", (TestConfig,), overrides)
+
+    with pytest.raises(RuntimeError, match=message):
+        create_app(unsafe_config, init_db=False)
 
 
 def test_vercel_skips_database_initialization_by_default(monkeypatch, tmp_path):
@@ -114,6 +132,19 @@ def test_static_assets_serve_from_public_directory(client):
     assert b".ssms-navbar" in response.data
 
 
+def test_api_errors_do_not_expose_internal_exception_details(client, app_instance):
+    @app_instance.get("/api/test-failure")
+    def fail_api_request():
+        raise RuntimeError("private database diagnostic")
+
+    app_instance.config["PROPAGATE_EXCEPTIONS"] = False
+    response = client.get("/api/test-failure")
+
+    assert response.status_code == 500
+    assert response.get_json() == {"error": "Internal server error."}
+    assert b"private database diagnostic" not in response.data
+
+
 def test_unauthorized_access_blocked(client):
     res_page = client.get("/dashboard")
     assert res_page.status_code == 302
@@ -135,7 +166,7 @@ def test_unauthorized_access_blocked(client):
     ).status_code == 401
 
 
-def test_admin_login_and_logout(client):
+def test_admin_login_and_logout(client, app_instance):
     login_page = client.get("/login")
     assert login_page.status_code == 200
     assert b'id="togglePasswordVisibility"' in login_page.data
@@ -169,6 +200,19 @@ def test_admin_login_and_logout(client):
     assert b'id="btnMergeDuplicates"' in verification_page.data
     assert b'class="duplicate-select-column d-none">Select</th>' in verification_page.data
     assert b"Visualisations" not in verification_page.data
+
+    case_insensitive_client = app_instance.test_client()
+    case_insensitive_login = case_insensitive_client.post(
+        "/login",
+        data={
+            "username": "AdMiN",
+            "password": app_instance.config["DEFAULT_ADMIN_PASSWORD"],
+        },
+        follow_redirects=True,
+    )
+    assert case_insensitive_login.status_code == 200
+    assert b"Scholarship Applications Dashboard" in case_insensitive_login.data
+
     for summary_id in (
         "summary-total",
         "summary-valid",
@@ -1324,7 +1368,13 @@ def test_csrf_protection_and_path_traversal_guard():
         c = app.test_client()
 
         # Login POST without CSRF token must be rejected with 403
-        res = c.post("/login", data={"username": "admin", "password": "Admin@123"})
+        res = c.post(
+            "/login",
+            data={
+                "username": "admin",
+                "password": app.config["DEFAULT_ADMIN_PASSWORD"],
+            },
+        )
         assert res.status_code == 403
 
         with app.app_context():
@@ -1497,6 +1547,39 @@ def test_csv_upload_and_excel_export(client, app_instance):
     # Verify CSV and XLSX template downloads
     assert client.get("/api/applications/csv-template").status_code == 200
     assert client.get("/api/applications/csv-template?format=xlsx").status_code == 200
+
+
+def test_excel_export_keeps_untrusted_text_as_literal(client):
+    from openpyxl import load_workbook
+
+    login_as_admin(client)
+    csv_content = (
+        "Student Name,College,Year,Mobile Number,Percentage / Grade (CGPA)\n"
+        "=1+1,Formula Test College,II,9876543210,80\n"
+    ).encode("utf-8")
+    uploaded = client.post(
+        "/api/applications/upload-csv",
+        data={
+            "csv_file": (io.BytesIO(csv_content), "formula_2025.csv"),
+            "academic_year": "2025",
+        },
+        content_type="multipart/form-data",
+    )
+    assert uploaded.status_code == 200
+
+    exported = client.get(
+        "/api/applications/export-excel?student_name=%3D1%2B1"
+    )
+    assert exported.status_code == 200
+    worksheet = load_workbook(io.BytesIO(exported.data)).active
+
+    assert worksheet["D2"].value == "=1+1"
+    assert worksheet["D2"].data_type == "s"
+    assert not any(
+        cell.data_type == "f"
+        for row in worksheet.iter_rows()
+        for cell in row
+    )
 
 
 def test_year_named_csv_upload_filters_dashboard_stats_and_exports(client, app_instance):
@@ -2916,8 +2999,8 @@ def test_api_500_returns_json_and_unassigned_put_keeps_none(client, app_instance
     err_res = client.delete(f"/api/applications/{app_id}")
     assert err_res.status_code == 500
     err_json = err_res.get_json()
-    assert "RuntimeError" in err_json["error"]
-    assert "Simulated database failure" in err_json["error"]
+    assert err_json == {"error": "Internal server error."}
+    assert "Simulated database failure" not in err_res.get_data(as_text=True)
 
 
 def test_delete_applications_by_year_archives_all_year_records(client, app_instance):
