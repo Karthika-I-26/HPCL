@@ -1,4 +1,5 @@
 import os
+import secrets
 import tempfile
 from sqlalchemy.engine import make_url
 from urllib.parse import quote_plus
@@ -73,7 +74,7 @@ DATABASE_URI = build_database_uri()
 class Config:
     """Application configuration for Student Scholarship Management System."""
 
-    SECRET_KEY = os.environ.get("SECRET_KEY", "change-me-in-production-ssms-secret-key-2026")
+    SECRET_KEY = os.environ.get("SECRET_KEY")
     SQLALCHEMY_DATABASE_URI = DATABASE_URI
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     SQLALCHEMY_ENGINE_OPTIONS = build_engine_options(DATABASE_URI)
@@ -95,14 +96,17 @@ class Config:
     SESSION_COOKIE_SAMESITE = "Lax"
     SESSION_COOKIE_SECURE = IS_VERCEL
 
-    DEFAULT_ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "admin")
-    DEFAULT_ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "Admin@123")
+    DEFAULT_ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME")
+    DEFAULT_ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD")
 
 
 class TestConfig(Config):
     """Configuration used by automated tests."""
 
     TESTING = True
+    SECRET_KEY = secrets.token_urlsafe(32)
+    DEFAULT_ADMIN_USERNAME = "admin"
+    DEFAULT_ADMIN_PASSWORD = secrets.token_urlsafe(24)
     SQLALCHEMY_DATABASE_URI = os.environ.get("TEST_DATABASE_URL", "sqlite:///:memory:")
     SQLALCHEMY_ENGINE_OPTIONS = {}
     WTF_CSRF_ENABLED = False

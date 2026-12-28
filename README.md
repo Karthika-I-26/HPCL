@@ -27,7 +27,7 @@ Vercel detects the Flask application through the root `wsgi.py` entrypoint. Stat
 2. Add these environment variables in the Vercel project settings for each deployment environment:
    - `DATABASE_URL`: a PostgreSQL connection string from Supabase's **Transaction pooler** (port `6543`). The app uses psycopg, requires SSL on Vercel, limits each function instance to one pooled connection, and disables prepared statements for Supabase transaction pooling.
    - `SECRET_KEY`: a unique random value of at least 32 characters.
-   - `ADMIN_USERNAME` and `ADMIN_PASSWORD`: the initial administrator credentials. The administrator is created on first database initialization; change the password after signing in.
+   - `ADMIN_USERNAME` and `ADMIN_PASSWORD`: the initial administrator credentials. The password must contain at least 12 characters. The administrator is created on first database initialization; store these credentials securely.
 3. Deploy from Vercel or push to the connected GitHub branch.
 
 Vercel skips schema creation and demo seeding during normal startup to keep cold starts fast. For a brand-new, empty Supabase database only, temporarily set `VERCEL_DB_INIT=1` for the first deployment, then remove that variable after the tables and initial admin/scholarship records are created. Existing data in a local MySQL database is not migrated automatically; migrate it separately before directing the deployed app at that database.
@@ -50,20 +50,20 @@ pip install -r requirements.txt
    ```powershell
    mysql -u root -p < database/schema.sql
    ```
-3. Copy `.env.example` to `.env` and update your MySQL credentials:
+3. Generate a unique signing key with `python -c "import secrets; print(secrets.token_urlsafe(48))"`, then copy `.env.example` to `.env` and replace every placeholder, including a unique administrator password of at least 12 characters:
    ```env
-   SECRET_KEY=replace-with-a-strong-random-secret-key
+   SECRET_KEY=
    DB_HOST=localhost
    DB_PORT=3306
    DB_USER=root
    DB_PASSWORD=your_mysql_password
    DB_NAME=student_scholarship_db
-   ADMIN_USERNAME=admin
-   ADMIN_PASSWORD=Admin@123
+   ADMIN_USERNAME=
+   ADMIN_PASSWORD=
    ```
 
 ### 3. Run the Application
 ```powershell
 python app.py
 ```
-Then open `http://127.0.0.1:5000` in your browser and sign in with the configured admin credentials (default: `admin` / `Admin@123`). On first run, the application seeds the default admin account, scholarship schemes, and sample student applications with sample PDF documents if the tables are empty.
+Then open `http://127.0.0.1:5000` in your browser and sign in with the administrator credentials you configured. On first run, the application seeds the administrator account, scholarship schemes, and sample student applications with sample PDF documents if the tables are empty.

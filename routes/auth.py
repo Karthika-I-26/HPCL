@@ -32,7 +32,9 @@ def login():
             flash("Please enter both username and password.", "danger")
             return render_template("login.html", username=username), 400
 
-        admin = Admin.query.filter_by(username=username).first()
+        admin = Admin.query.filter(
+            func.lower(Admin.username) == username.lower()
+        ).first()
         if admin and admin.check_password(password):
             login_user(admin, remember=remember)
             session.pop("college_id", None)
@@ -71,7 +73,7 @@ def manage_admins():
         elif len(password) < 8:
             flash("Password must be at least 8 characters.", "danger")
         elif Admin.query.filter(
-            func.lower(Admin.username) == username.casefold()
+            func.lower(Admin.username) == username.lower()
         ).first():
             flash("That administrator username is already in use.", "danger")
         else:
