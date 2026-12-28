@@ -64,6 +64,26 @@ def test_vercel_requires_production_environment(monkeypatch):
         create_app(TestConfig, init_db=False)
 
 
+@pytest.mark.parametrize("host", [None, ""])
+def test_local_server_host_defaults_to_loopback(monkeypatch, host):
+    from app import _local_server_host
+
+    if host is None:
+        monkeypatch.delenv("HOST", raising=False)
+    else:
+        monkeypatch.setenv("HOST", host)
+
+    assert _local_server_host() == "127.0.0.1"
+
+
+def test_local_server_host_supports_explicit_override(monkeypatch):
+    from app import _local_server_host
+
+    monkeypatch.setenv("HOST", "0.0.0.0")
+
+    assert _local_server_host() == "0.0.0.0"
+
+
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [

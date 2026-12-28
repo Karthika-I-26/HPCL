@@ -67,3 +67,5 @@ pip install -r requirements.txt
 python app.py
 ```
 Then open `http://127.0.0.1:5000` in your browser and sign in with the administrator credentials you configured. On first run, the application seeds the administrator account, scholarship schemes, and sample student applications with sample PDF documents if the tables are empty.
+
+The local development server binds to `127.0.0.1` by default. Set `HOST` explicitly if you need to expose it to a container or another device. Vercel uses the `wsgi.py` entrypoint and does not use this local development-server setting.

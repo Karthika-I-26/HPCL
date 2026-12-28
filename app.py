@@ -18,6 +18,10 @@ from routes.students import students_bp
 from routes.verification import verification_bp
 
 
+def _local_server_host() -> str:
+    return os.environ.get("HOST") or "127.0.0.1"
+
+
 def create_app(config_object=Config, init_db: bool | None = None) -> Flask:
     """Application factory for the Student Scholarship Management System."""
     if os.environ.get("VERCEL") == "1":
@@ -143,7 +147,7 @@ def create_app(config_object=Config, init_db: bool | None = None) -> Flask:
 if __name__ == "__main__":
     application = create_app()
     application.run(
-        host="0.0.0.0",
+        host=_local_server_host(),
         port=int(os.environ.get("PORT", 5000)),
         debug=os.environ.get("FLASK_DEBUG", "").lower() in {"1", "true"},
     )
